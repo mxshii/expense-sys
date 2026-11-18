@@ -1,3 +1,5 @@
 node_modules/
 db.json
 .env
+ui_redesign/
+whatsapp-auth/

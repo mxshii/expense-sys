@@ -580,7 +580,72 @@ function openOrderDetail(orderId) {
     };
   }
 
+  const whatsappBtn = $("#modalOrderWhatsappBtn");
+  if (whatsappBtn) {
+    whatsappBtn.onclick = () => {
+      openOrderWhatsApp(o);
+    };
+  }
+
   $("#orderDetailModal").classList.remove("hidden");
+}
+
+function openOrderWhatsApp(order) {
+  if (!order) return;
+  let digits = String(order.phone || "").replace(/\D+/g, "");
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("01")) {
+    digits = "2" + digits;
+  } else if (digits.length === 10 && /^1[0125]\d{8}$/.test(digits)) {
+    digits = "20" + digits;
+  }
+
+  if (!digits) {
+    alert("No valid phone number found for this order.");
+    return;
+  }
+
+  const items = Array.isArray(order.items) ? order.items : [];
+  let itemsTotal = 0;
+  const itemsList = items.map((it) => {
+    const qty = Number(it.quantity ?? it.qty ?? 1);
+    const name = it.itemName || it.name || it.item || "Item";
+    const price = Number(it.price || 0);
+    itemsTotal += price * qty;
+    return `${qty}× ${name}`;
+  });
+
+  const shipping = Number(order.shippingPrice || 0);
+  const discount = Math.max(0, Number(order.discount || 0));
+  const grandTotal = Math.max(0, itemsTotal + shipping - discount);
+  const formattedTotal = Number.isInteger(grandTotal)
+    ? String(grandTotal)
+    : grandTotal.toFixed(2);
+
+  const rawOrderId = String(order.id || "").replace(/^#/, "");
+  const orderNumberStr = rawOrderId ? `#${rawOrderId}` : "—";
+  const orderDetailsStr = itemsList.length ? itemsList.join(", ") : "Stickers Order";
+  const cleanAddress = String(order.address || "—")
+    .split(" — [")[0]
+    .trim() || "—";
+
+  const message = [
+    "Thank you for your order! ♡",
+    "Your order has been successfully received.",
+    "",
+    `Order Number: ${orderNumberStr}`,
+    `Order details: ${orderDetailsStr}`,
+    `Address: ${cleanAddress}`,
+    `Total Cost: EGP ${formattedTotal}`,
+    "We’re getting your stickers ready! ❤️",
+    "We’ll keep you updated once your order is ready to ship.",
+    "",
+    "STATIC",
+    "we draw it, you stick it",
+  ].join("\n");
+
+  const url = `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 /* ─── ORDER NOTIFICATIONS & AUTO-SYNC (PC & LAPTOP) ───────────── */
