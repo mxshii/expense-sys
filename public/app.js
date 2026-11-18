@@ -5,6 +5,7 @@ let allBrandExpenses = [];
 let allOrders   = [];
 let allCustomers = [];
 let allStores   = [];
+let allLoyaltyCards = [];
 let activeFilter = "all";
 let activeBrandFilter = "all";
 
@@ -353,11 +354,15 @@ async function loadBootstrap() {
       allStores = data.stores;
       renderStores();
     }
+    if (data.loyaltyCards) {
+      allLoyaltyCards = data.loyaltyCards;
+      renderLoyaltyCards();
+    }
     renderBrandFunds();
     loadStock();
   } catch (err) {
     console.error("Bootstrap fetch error, falling back to individual calls:", err);
-    await Promise.all([loadOrders(), loadStock(), loadExpenses(), loadBrandExpenses(), loadRevenue(), loadStores(), loadCapital()]);
+    await Promise.all([loadOrders(), loadStock(), loadExpenses(), loadBrandExpenses(), loadRevenue(), loadStores(), loadCapital(), loadLoyaltyCards()]);
   }
 }
 
@@ -371,6 +376,7 @@ const pageTitles = {
   "brand-funds": "Brand Funds & Treasury",
   "brand-expenses": "Brand Expenses",
   revenue: "Revenue",
+  loyalty: "Loyalty Cards & Rewards",
   customers: "Customers",
   team: "Team Access",
 };
@@ -412,6 +418,9 @@ function switchTab(tab) {
 
   if (tab === "customers" && me?.role === "founder") {
     loadCustomers();
+  }
+  if (tab === "loyalty") {
+    loadLoyaltyCards();
   }
   if (tab === "brand-funds") {
     renderBrandFunds();
@@ -1663,6 +1672,7 @@ async function loadOrders() {
   allOrders.forEach((o) => knownOrderIds.add(String(o.id)));
   hasInitialOrdersLoaded = true;
   renderOrders();
+  if (typeof loadLoyaltyCards === "function") loadLoyaltyCards();
 }
 
 /* ─── NEW ORDER MODAL ──────────────────────────────────────────── */
@@ -8089,3 +8099,948 @@ function renderCustomers(list) {
 if (typeof initPrinterSystem === "function") {
   initPrinterSystem();
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   LOYALTY CARDS & QR REWARDS SYSTEM (5 Purchases = 1 Free Sticker Sheet)
+   ═══════════════════════════════════════════════════════════════════════════ */
+let activeLoyaltyFilter = "all";
+let loyaltySearchQuery = "";
+let activeLoyaltyDetailId = null;
+
+function arabicDigitsToEnglishUI(str) {
+  if (str === null || str === undefined) return "";
+  return String(str)
+    .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06F0));
+}
+
+// Automatically translate any Arabic digits typed or pasted into any input/textarea
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!el || (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA")) return;
+  if (typeof el.value === "string" && /[\u0660-\u0669\u06F0-\u06F9]/.test(el.value)) {
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    el.value = arabicDigitsToEnglishUI(el.value);
+    try {
+      if (typeof start === "number" && typeof end === "number") {
+        el.setSelectionRange(start, end);
+      }
+    } catch (_) {}
+  }
+});
+
+function normalizeLoyaltyPhoneUI(raw) {
+  if (!raw) return "";
+  const englishStr = arabicDigitsToEnglishUI(raw);
+  let digits = englishStr.replace(/\D+/g, "");
+  if (digits.startsWith("0020")) digits = "0" + digits.slice(4);
+  else if (digits.startsWith("20") && digits.length === 12) digits = "0" + digits.slice(2);
+  else if (digits.length === 10 && digits.startsWith("1")) digits = "0" + digits;
+  return digits || englishStr.trim();
+}
+
+async function loadLoyaltyCards() {
+  if (!me) return;
+  try {
+    const data = await api("/api/loyalty");
+    allLoyaltyCards = Array.isArray(data) ? data : [];
+    renderLoyaltyCards();
+  } catch (err) {
+    console.error("Could not load loyalty cards:", err.message);
+  }
+}
+
+function getCustomerOrdersCountByPhone(phone) {
+  const norm = normalizeLoyaltyPhoneUI(phone);
+  if (!norm || !Array.isArray(allOrders)) return 0;
+  return allOrders.filter((o) => normalizeLoyaltyPhoneUI(o.phone) === norm).length;
+}
+
+const LOYALTY_ICONS = {
+  check: `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+  gift: `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>`,
+  palette: `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>`,
+  package: `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>`,
+  phone: `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline;vertical-align:-1px;margin-right:3px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>`,
+};
+
+function renderLoyaltyStampDots(stamps) {
+  const count = Number(stamps) || 0;
+  let html = `<div style="display:inline-flex;align-items:center;gap:5px;">`;
+  for (let i = 1; i <= 3; i++) {
+    const filled = count >= i;
+    html += `<span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;font-size:11px;font-weight:800;${
+      filled
+        ? "background:#f59e0b;color:#ffffff;box-shadow:0 1px 4px rgba(245,158,11,0.4);"
+        : "background:var(--surface-raised);color:var(--text-muted);border:1px dashed var(--border);"
+    }">${filled ? LOYALTY_ICONS.check : i}</span>`;
+  }
+  html += `</div>`;
+  return html;
+}
+
+function renderLoyaltyCards() {
+  const tbody = $("#loyaltyBody");
+  const emptyEl = $("#loyaltyEmpty");
+  if (!tbody) return;
+
+  const cards = Array.isArray(allLoyaltyCards) ? allLoyaltyCards : [];
+
+  // KPI calculations (3 Purchases = 1 Free Sticker Sheet)
+  const totalCards = cards.length;
+  const totalActiveStamps = cards.reduce((s, c) => s + (Number(c.stamps) || 0), 0);
+  const readyCards = cards.filter((c) => (Number(c.stamps) || 0) >= 3);
+  const progressCards = cards.filter((c) => (Number(c.stamps) || 0) > 0 && (Number(c.stamps) || 0) < 3);
+  const customCards = cards.filter((c) => c.rewardType === "custom" && c.rewardChoice);
+  const stockCards = cards.filter((c) => c.rewardType !== "custom" && c.rewardChoice);
+  const redeemedCards = cards.filter((c) => (Number(c.rewardsRedeemed) || 0) > 0);
+  const totalRedeemedSheets = cards.reduce((s, c) => s + (Number(c.rewardsRedeemed) || 0), 0);
+
+  const elTotal = $("#loyaltyKpiTotalCards");
+  const elStamps = $("#loyaltyKpiActiveStamps");
+  const elReady = $("#loyaltyKpiReadyCount");
+  const elRedeemed = $("#loyaltyKpiRedeemedCount");
+  if (elTotal) elTotal.textContent = String(totalCards);
+  if (elStamps) elStamps.textContent = `${totalActiveStamps} stamp${totalActiveStamps === 1 ? "" : "s"}`;
+  if (elReady) elReady.textContent = `${readyCards.length} ready`;
+  if (elRedeemed) elRedeemed.textContent = `${totalRedeemedSheets} sheet${totalRedeemedSheets === 1 ? "" : "s"}`;
+
+  // Update sidebar badge
+  const navBadge = $("#loyaltyReadyBadge");
+  if (navBadge) {
+    if (readyCards.length > 0) {
+      navBadge.textContent = String(readyCards.length);
+      navBadge.classList.remove("hidden");
+    } else {
+      navBadge.classList.add("hidden");
+    }
+  }
+
+  // Update chip counts
+  const cAll = $("#countLoyaltyAll");
+  const cReady = $("#countLoyaltyReady");
+  const cProg = $("#countLoyaltyProgress");
+  const cCust = $("#countLoyaltyCustom");
+  const cStk = $("#countLoyaltyStock");
+  const cRed = $("#countLoyaltyRedeemed");
+  if (cAll) cAll.textContent = String(totalCards);
+  if (cReady) cReady.textContent = String(readyCards.length);
+  if (cProg) cProg.textContent = String(progressCards.length);
+  if (cCust) cCust.textContent = String(customCards.length);
+  if (cStk) cStk.textContent = String(stockCards.length);
+  if (cRed) cRed.textContent = String(redeemedCards.length);
+
+  // Filter & Search
+  let filtered = cards.filter((c) => {
+    const stamps = Number(c.stamps) || 0;
+    if (activeLoyaltyFilter === "ready" && stamps < 3) return false;
+    if (activeLoyaltyFilter === "in_progress" && (stamps < 1 || stamps >= 3)) return false;
+    if (activeLoyaltyFilter === "custom" && (c.rewardType !== "custom" || !c.rewardChoice)) return false;
+    if (activeLoyaltyFilter === "stock" && (c.rewardType === "custom" || !c.rewardChoice)) return false;
+    if (activeLoyaltyFilter === "redeemed" && (Number(c.rewardsRedeemed) || 0) <= 0) return false;
+
+    if (loyaltySearchQuery) {
+      const q = loyaltySearchQuery.toLowerCase();
+      const hay = [
+        c.customerName,
+        c.phone,
+        c.email,
+        c.instagram,
+        c.rewardCode,
+        c.rewardChoice,
+        c.notes,
+        ...(c.syncedOrderIds || []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = "";
+    if (emptyEl) emptyEl.classList.remove("hidden");
+    return;
+  }
+  if (emptyEl) emptyEl.classList.add("hidden");
+
+  tbody.innerHTML = filtered
+    .map((c) => {
+      const stamps = Number(c.stamps) || 0;
+      const isReady = stamps >= 3;
+      const dbOrdersCount = getCustomerOrdersCountByPhone(c.phone);
+      const latestLog = Array.isArray(c.history) && c.history.length > 0 ? c.history[0] : null;
+      const isCustom = c.rewardType === "custom";
+      const hasChosenReward = Boolean(c.rewardChoice && String(c.rewardChoice).trim());
+
+      let prefHtml = "";
+      if (hasChosenReward) {
+        const prefBadge = isCustom
+          ? `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:6px;background:rgba(168,85,247,0.12);color:#9333ea;border:1px solid rgba(168,85,247,0.28);">${LOYALTY_ICONS.palette} Custom Sheet</span>`
+          : `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:6px;background:rgba(59,130,246,0.12);color:#2563eb;border:1px solid rgba(59,130,246,0.28);">${LOYALTY_ICONS.package} From Stock</span>`;
+        prefHtml = `
+          <div>${prefBadge}</div>
+          <div style="font-size:12px;color:var(--text);margin-top:3px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(c.rewardChoice)}">
+            ${escapeHtml(c.rewardChoice)}
+          </div>
+        `;
+      } else if (isReady) {
+        prefHtml = `<span style="font-size:12px;font-weight:600;color:#d97706;">Unlocked (3/3) — Waiting for customer choice</span>`;
+      } else {
+        prefHtml = `<span style="font-size:12px;color:var(--text-muted);">Unlocks at 3/3 purchases (${3 - stamps} left)</span>`;
+      }
+
+      const readyBadge = isReady
+        ? `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px;background:#fef3c7;color:#b45309;border:1px solid #f59e0b;margin-left:6px;">${LOYALTY_ICONS.gift} FREE SHEET READY (3/3)</span>`
+        : `<span style="font-size:12px;font-weight:700;color:var(--text-muted);margin-left:6px;">${stamps} / 3</span>`;
+
+      const orderBadges = Array.isArray(c.syncedOrderIds) && c.syncedOrderIds.length > 0
+        ? c.syncedOrderIds.map((oid) => `<span class="stock-sku-badge" style="font-size:10.5px;margin-right:4px;">#${escapeHtml(String(oid))}</span>`).join("")
+        : (latestLog ? `<span style="font-size:12px;font-weight:600;">${escapeHtml(latestLog.orderRef || "Stamp")}</span>` : "—");
+
+      return `
+        <tr data-loyalty-row="${escapeHtml(c.id)}" style="cursor:pointer;">
+          <td>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong style="color:var(--text);font-size:14px;">${escapeHtml(c.customerName)}</strong>
+              ${c.rewardCode ? `<span class="stock-sku-badge" style="font-size:10.5px;">${escapeHtml(c.rewardCode)}</span>` : ""}
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+              ${LOYALTY_ICONS.phone}${escapeHtml(c.phone)}
+              ${c.instagram ? ` · <span style="color:var(--accent);font-weight:600;">${escapeHtml(c.instagram)}</span>` : ""}
+              ${c.email ? ` · ${escapeHtml(c.email)}` : ""}
+            </div>
+          </td>
+          <td>
+            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">
+              ${renderLoyaltyStampDots(stamps)}
+              ${readyBadge}
+            </div>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:3px;">
+              Total purchases: <b>${c.totalPurchases || stamps}</b>
+              ${dbOrdersCount > 0 ? ` · <span style="color:#10b981;font-weight:600;">${dbOrdersCount} order${dbOrdersCount === 1 ? "" : "s"} in Orders DB</span>` : ""}
+            </div>
+          </td>
+          <td>${prefHtml}</td>
+          <td>
+            ${
+              (Number(c.rewardsRedeemed) || 0) > 0
+                ? `<span style="display:inline-flex;align-items:center;gap:4px;font-weight:700;color:#10b981;">${LOYALTY_ICONS.check} ${c.rewardsRedeemed} Free Sheet${c.rewardsRedeemed === 1 ? "" : "s"}</span>`
+                : `<span style="color:var(--text-muted);font-size:12px;">0 redeemed</span>`
+            }
+          </td>
+          <td>
+            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:3px;">${orderBadges}</div>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${formatDate12h(c.updatedAt)}</div>
+          </td>
+          <td style="text-align:right;white-space:nowrap;" onclick="event.stopPropagation();">
+            <div style="display:inline-flex;align-items:center;gap:5px;">
+              <button type="button" class="ghost-btn btn-xs" data-lyl-stamp-minus="${escapeHtml(c.id)}" title="Remove 1 stamp" style="padding:4px 8px;font-weight:700;">-1</button>
+              <button type="button" class="ghost-btn btn-xs" data-lyl-stamp-plus="${escapeHtml(c.id)}" title="Add 1 purchase stamp" style="padding:4px 8px;font-weight:700;">+1</button>
+              <button type="button" class="primary-btn btn-xs" data-lyl-redeem="${escapeHtml(c.id)}" title="Redeem 1 Free Sticker Sheet" style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;font-size:11.5px;${
+                isReady ? "background:#10b981;border-color:#059669;" : "opacity:0.75;"
+              }">${LOYALTY_ICONS.gift} <span>Redeem</span></button>
+              <button type="button" class="ghost-btn btn-xs" data-lyl-detail="${escapeHtml(c.id)}" style="padding:4px 9px;font-size:11.5px;">Details</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  // Bind row and button events
+  tbody.querySelectorAll("[data-loyalty-row]").forEach((row) => {
+    row.addEventListener("click", () => openLoyaltyDetailModal(row.dataset.loyaltyRow));
+  });
+  tbody.querySelectorAll("[data-lyl-detail]").forEach((btn) => {
+    btn.addEventListener("click", () => openLoyaltyDetailModal(btn.dataset.lylDetail));
+  });
+  tbody.querySelectorAll("[data-lyl-stamp-plus]").forEach((btn) => {
+    btn.addEventListener("click", () => quickAdjustLoyaltyStamp(btn.dataset.lylStampPlus, 1));
+  });
+  tbody.querySelectorAll("[data-lyl-stamp-minus]").forEach((btn) => {
+    btn.addEventListener("click", () => quickAdjustLoyaltyStamp(btn.dataset.lylStampMinus, -1));
+  });
+  tbody.querySelectorAll("[data-lyl-redeem]").forEach((btn) => {
+    btn.addEventListener("click", () => openLoyaltyRedeemModal(btn.dataset.lylRedeem));
+  });
+}
+
+async function quickAdjustLoyaltyStamp(cardId, delta) {
+  try {
+    const updated = await api(`/api/loyalty/${cardId}/stamp`, "POST", { delta });
+    const idx = allLoyaltyCards.findIndex((c) => c.id === cardId);
+    if (idx !== -1 && updated) allLoyaltyCards[idx] = updated;
+    renderLoyaltyCards();
+    if (activeLoyaltyDetailId === cardId && !$("#loyaltyDetailModal").classList.contains("hidden")) {
+      openLoyaltyDetailModal(cardId);
+    }
+  } catch (err) {
+    alert("Failed to update stamp: " + err.message);
+  }
+}
+
+function openLoyaltyDetailModal(cardId) {
+  const card = allLoyaltyCards.find((c) => c.id === cardId);
+  if (!card) return;
+  activeLoyaltyDetailId = card.id;
+
+  $("#lylEditId").value = card.id;
+  $("#lylDetailTitle").textContent = card.customerName;
+  $("#lylDetailCodeBadge").textContent = card.rewardCode || "LYL-VIP";
+  $("#lylDetailVisualDots").innerHTML =
+    renderLoyaltyStampDots(card.stamps) +
+    ` <span style="font-size:13px;font-weight:700;margin-left:8px;">${card.stamps} / 3 Stamps</span>`;
+
+  $("#lylEditName").value = card.customerName || "";
+  $("#lylEditPhone").value = card.phone || "";
+  $("#lylEditInstagram").value = card.instagram || "";
+  $("#lylEditEmail").value = card.email || "";
+  $("#lylEditStamps").value = Number(card.stamps) || 0;
+  $("#lylEditTotalPurchases").value = Number(card.totalPurchases) || 0;
+  $("#lylEditRedeemed").value = Number(card.rewardsRedeemed) || 0;
+  $("#lylEditRewardType").value = card.rewardType === "custom" ? "custom" : "stock";
+  $("#lylEditRewardChoice").value = card.rewardChoice || "";
+  $("#lylEditNotes").value = card.notes || "";
+
+  const histEl = $("#lylDetailHistoryList");
+  if (histEl) {
+    const hist = Array.isArray(card.history) ? card.history : [];
+    if (hist.length === 0) {
+      histEl.innerHTML = `<div style="color:var(--text-muted);font-style:italic;">No history entries yet.</div>`;
+    } else {
+      histEl.innerHTML = hist
+        .map((h) => {
+          const isRedeem = h.type === "redeem";
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);gap:8px;">
+              <div>
+                <strong style="color:${isRedeem ? "#10b981" : "var(--text)"};">${escapeHtml(h.orderRef || "Stamp")}</strong>
+                ${h.rewardChoice ? `<div style="font-size:11px;color:var(--text-muted);">${h.rewardType === "custom" ? "Custom Sheet" : "Stock Sheet"}: ${escapeHtml(h.rewardChoice)}</div>` : ""}
+                ${h.note ? `<div style="font-size:11px;color:var(--text-muted);font-style:italic;">Note: ${escapeHtml(h.note)}</div>` : ""}
+              </div>
+              <div style="text-align:right;font-size:11px;color:var(--text-muted);white-space:nowrap;">
+                <div>${formatDate12h(h.date)}</div>
+                <div>Stamps: <b>${h.stampsAfter ?? "—"}</b> · by ${escapeHtml(h.by || "qr")}</div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  $("#loyaltyDetailModal").classList.remove("hidden");
+}
+
+function openLoyaltyRedeemModal(cardId) {
+  const card = allLoyaltyCards.find((c) => c.id === cardId);
+  if (!card) return;
+
+  $("#lylRedeemCardId").value = card.id;
+  $("#lylRedeemCustomerLabel").textContent = `${card.customerName} (${card.stamps}/3 Stamps) — Deducts 3 stamps & logs 1 Free Sticker Sheet`;
+  $("#lylRedeemType").value = card.rewardType === "custom" ? "custom" : "stock";
+  $("#lylRedeemChoice").value = card.rewardChoice || (card.rewardType === "custom" ? "Custom Sticker Sheet" : "Stock Sticker Sheet");
+  $("#lylRedeemNote").value = "";
+  $("#lylRedeemDeductStockCheck").checked = false;
+
+  // Populate warehouse stock items for optional 1-unit deduction
+  const stockSelect = $("#lylRedeemStockSelect");
+  if (stockSelect && typeof allStock !== "undefined" && Array.isArray(allStock)) {
+    stockSelect.innerHTML = `<option value="">-- Select warehouse stock item to deduct 1 unit --</option>`;
+    allStock.forEach((s) => {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = `${s.itemName} (Qty: ${s.quantity})`;
+      if (card.rewardChoice && s.itemName.toLowerCase() === card.rewardChoice.toLowerCase()) {
+        opt.selected = true;
+      }
+      stockSelect.appendChild(opt);
+    });
+  }
+
+  $("#loyaltyRedeemModal").classList.remove("hidden");
+}
+
+/* ─── PURE-JS SCANNABLE ISO/IEC 18004 QR CODE SVG GENERATOR ─────── */
+const QR_GF_EXP = new Uint8Array(512);
+const QR_GF_LOG = new Uint8Array(256);
+(function initQrGalois() {
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    QR_GF_EXP[i] = x;
+    QR_GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) {
+    QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+  }
+})();
+
+function qrGfMul(a, b) {
+  if (a === 0 || b === 0) return 0;
+  return QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]];
+}
+
+function qrReedSolomonGenerator(degree) {
+  let poly = [1];
+  for (let i = 0; i < degree; i++) {
+    const next = new Array(poly.length + 1).fill(0);
+    const root = QR_GF_EXP[i];
+    for (let j = 0; j < poly.length; j++) {
+      next[j] ^= poly[j];
+      next[j + 1] ^= qrGfMul(poly[j], root);
+    }
+    poly = next;
+  }
+  return poly;
+}
+
+function qrReedSolomonEncode(data, ecLen) {
+  const gen = qrReedSolomonGenerator(ecLen);
+  const msg = new Uint8Array(data.length + ecLen);
+  msg.set(data, 0);
+  for (let i = 0; i < data.length; i++) {
+    const coef = msg[i];
+    if (coef !== 0) {
+      for (let j = 0; j < gen.length; j++) {
+        msg[i + j] ^= qrGfMul(gen[j], coef);
+      }
+    }
+  }
+  return msg.slice(data.length);
+}
+
+// QR Version specs for Error Correction Level L (Versions 1 to 6, single block)
+const QR_VERSION_L_SPECS = [
+  null,
+  { size: 21, totalCodewords: 26, ecCodewords: 7, align: [] },
+  { size: 25, totalCodewords: 44, ecCodewords: 10, align: [6, 18] },
+  { size: 29, totalCodewords: 70, ecCodewords: 15, align: [6, 22] },
+  { size: 33, totalCodewords: 100, ecCodewords: 20, align: [6, 26] },
+  { size: 37, totalCodewords: 134, ecCodewords: 26, align: [6, 30] },
+];
+
+function generateQRCodeMatrix(text) {
+  const bytes = new TextEncoder().encode(String(text || ""));
+  let ver = 1;
+  while (ver <= 5) {
+    const spec = QR_VERSION_L_SPECS[ver];
+    const dataCap = spec.totalCodewords - spec.ecCodewords;
+    if (bytes.length + 2 <= dataCap) break;
+    ver++;
+  }
+  if (ver > 5) ver = 5;
+  const spec = QR_VERSION_L_SPECS[ver];
+  const dataCap = spec.totalCodewords - spec.ecCodewords;
+  const payload = bytes.slice(0, dataCap - 2);
+
+  // Build bit stream: Mode 0100 (Byte), 8-bit char count, payload bytes, terminator, pad bytes
+  const bits = [];
+  function pushBits(val, len) {
+    for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1);
+  }
+  pushBits(0b0100, 4);
+  pushBits(payload.length, 8);
+  for (let i = 0; i < payload.length; i++) pushBits(payload[i], 8);
+  const maxBits = dataCap * 8;
+  pushBits(0, Math.min(4, maxBits - bits.length));
+  while (bits.length % 8 !== 0) bits.push(0);
+
+  const dataBytes = new Uint8Array(dataCap);
+  for (let i = 0; i < bits.length / 8; i++) {
+    let b = 0;
+    for (let j = 0; j < 8; j++) b = (b << 1) | bits[i * 8 + j];
+    dataBytes[i] = b;
+  }
+  let padToggle = true;
+  for (let i = bits.length / 8; i < dataCap; i++) {
+    dataBytes[i] = padToggle ? 0xec : 0x11;
+    padToggle = !padToggle;
+  }
+
+  const ecBytes = qrReedSolomonEncode(dataBytes, spec.ecCodewords);
+  const allCodewords = new Uint8Array(spec.totalCodewords);
+  allCodewords.set(dataBytes, 0);
+  allCodewords.set(ecBytes, dataCap);
+
+  const size = spec.size;
+  const matrix = Array.from({ length: size }, () => new Int8Array(size).fill(-1));
+  const reserved = Array.from({ length: size }, () => new Uint8Array(size));
+
+  function setFunctionModule(r, c, val) {
+    if (r >= 0 && r < size && c >= 0 && c < size) {
+      matrix[r][c] = val ? 1 : 0;
+      reserved[r][c] = 1;
+    }
+  }
+
+  function placeFinder(row, col) {
+    for (let r = -1; r <= 7; r++) {
+      for (let c = -1; c <= 7; c++) {
+        const isBorder = r === -1 || r === 7 || c === -1 || c === 7;
+        const isOuter = r === 0 || r === 6 || c === 0 || c === 6;
+        const isInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+        setFunctionModule(row + r, col + c, !isBorder && (isOuter || isInner));
+      }
+    }
+  }
+
+  placeFinder(0, 0);
+  placeFinder(0, size - 7);
+  placeFinder(size - 7, 0);
+
+  // Alignment patterns
+  const align = spec.align;
+  for (let i = 0; i < align.length; i++) {
+    for (let j = 0; j < align.length; j++) {
+      if ((i === 0 && j === 0) || (i === 0 && j === align.length - 1) || (i === align.length - 1 && j === 0)) continue;
+      const ar = align[i], ac = align[j];
+      for (let r = -2; r <= 2; r++) {
+        for (let c = -2; c <= 2; c++) {
+          setFunctionModule(ar + r, ac + c, Math.max(Math.abs(r), Math.abs(c)) !== 1);
+        }
+      }
+    }
+  }
+
+  // Timing patterns
+  for (let i = 8; i < size - 8; i++) {
+    setFunctionModule(6, i, i % 2 === 0);
+    setFunctionModule(i, 6, i % 2 === 0);
+  }
+
+  // Dark module & reserve format info areas
+  setFunctionModule(size - 8, 8, true);
+  for (let i = 0; i < 9; i++) {
+    if (!reserved[8][i]) reserved[8][i] = 1;
+    if (!reserved[i][8]) reserved[i][8] = 1;
+  }
+  for (let i = 0; i < 8; i++) {
+    reserved[8][size - 1 - i] = 1;
+    reserved[size - 1 - i][8] = 1;
+  }
+
+  // Place data bits in upward/downward 2-column zig-zag
+  let bitIdx = 0;
+  const totalBits = allCodewords.length * 8;
+  let upward = true;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert++) {
+      const r = upward ? size - 1 - vert : vert;
+      for (let j = 0; j < 2; j++) {
+        const c = right - j;
+        if (!reserved[r][c]) {
+          let bit = 0;
+          if (bitIdx < totalBits) {
+            bit = (allCodewords[bitIdx >> 3] >> (7 - (bitIdx & 7))) & 1;
+            bitIdx++;
+          }
+          // Apply Mask 0: (r + c) % 2 === 0
+          if ((r + c) % 2 === 0) bit ^= 1;
+          matrix[r][c] = bit;
+        }
+      }
+    }
+    upward = !upward;
+  }
+
+  // Write Format Information for Level L (01) + Mask 0 (000) -> 0x77c4 (ISO/IEC 18004 bit 14 MSB .. bit 0 LSB)
+  const formatBits = 0x77c4;
+  for (let i = 0; i <= 5; i++) setFunctionModule(8, i, (formatBits >> (14 - i)) & 1);
+  setFunctionModule(8, 7, (formatBits >> 8) & 1);
+  setFunctionModule(8, 8, (formatBits >> 7) & 1);
+  setFunctionModule(7, 8, (formatBits >> 6) & 1);
+  for (let i = 9; i < 15; i++) setFunctionModule(14 - i, 8, (formatBits >> (14 - i)) & 1);
+
+  for (let i = 0; i < 8; i++) setFunctionModule(8, size - 1 - i, (formatBits >> i) & 1);
+  for (let i = 8; i < 15; i++) setFunctionModule(size - 15 + i, 8, (formatBits >> i) & 1);
+
+  return matrix;
+}
+
+function generateQRCodeSVG(text, quietZone = 2) {
+  const matrix = generateQRCodeMatrix(text);
+  const size = matrix.length;
+  const total = size + quietZone * 2;
+  let paths = "";
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (matrix[r][c] === 1) {
+        paths += `M${c + quietZone},${r + quietZone}h1v1h-1z`;
+      }
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="100%" height="100%" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff"/><path d="${paths}" fill="#1a0e08"/></svg>`;
+}
+
+const DEFAULT_LOYALTY_PROD_URL = "https://staticeg.vercel.app/loyalty";
+
+function updateLoyaltyQrModalPreview() {
+  const input = $("#loyaltyQrUrlInput");
+  const svgWrap = $("#loyaltyQrSvgWrap");
+  const openLink = $("#openLoyaltyHiddenPageLink");
+  const inlineSvgWrap = $("#loyaltyInlineQrSvgWrap");
+  const inlineUrlDisplay = $("#loyaltyInlineUrlDisplay");
+  const inlineOpenLink = $("#inlineOpenLoyaltyLink");
+
+  const url = (input?.value || "").trim() || DEFAULT_LOYALTY_PROD_URL;
+  const qrSvg = generateQRCodeSVG(url, 2);
+
+  if (svgWrap) svgWrap.innerHTML = qrSvg;
+  if (openLink) openLink.href = url;
+  if (inlineSvgWrap) inlineSvgWrap.innerHTML = qrSvg;
+  if (inlineUrlDisplay) inlineUrlDisplay.textContent = url;
+  if (inlineOpenLink) inlineOpenLink.href = url;
+}
+
+function downloadLoyaltyQrCardPng() {
+  const url = ($("#loyaltyQrUrlInput")?.value || "").trim() || DEFAULT_LOYALTY_PROD_URL;
+  const matrix = generateQRCodeMatrix(url);
+  const canvas = document.createElement("canvas");
+  const w = 600, h = 740;
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+
+  // Card background
+  ctx.fillStyle = "#fdf9f3";
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = "#2c1810";
+  ctx.lineWidth = 8;
+  ctx.strokeRect(18, 18, w - 36, h - 36);
+
+  ctx.fillStyle = "#7a4a2a";
+  ctx.font = "bold 18px Inter, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("STATIC LOYALTY CLUB", w / 2, 74);
+
+  ctx.fillStyle = "#1a0e08";
+  ctx.font = "bold 34px Inter, sans-serif";
+  ctx.fillText("SCAN FOR YOUR LOYALTY CARD", w / 2, 122);
+
+  // Draw QR Matrix
+  const qrSize = 360;
+  const qrX = (w - qrSize) / 2;
+  const qrY = 155;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(qrX - 16, qrY - 16, qrSize + 32, qrSize + 32);
+  ctx.strokeStyle = "#d4c9b5";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(qrX - 16, qrY - 16, qrSize + 32, qrSize + 32);
+
+  const cell = qrSize / matrix.length;
+  ctx.fillStyle = "#1a0e08";
+  for (let r = 0; r < matrix.length; r++) {
+    for (let c = 0; c < matrix.length; c++) {
+      if (matrix[r][c] === 1) {
+        ctx.fillRect(Math.floor(qrX + c * cell), Math.floor(qrY + r * cell), Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+  }
+
+  ctx.fillStyle = "#1a0e08";
+  ctx.font = "bold 24px Inter, sans-serif";
+  ctx.fillText("3 Purchases = 1 FREE Sticker Sheet", w / 2, 575);
+
+  ctx.fillStyle = "#5c3620";
+  ctx.font = "600 18px Inter, sans-serif";
+  ctx.fillText("(Customized just for you or from our stock!)", w / 2, 610);
+
+  ctx.fillStyle = "#2c1810";
+  ctx.font = "bold 15px monospace";
+  ctx.fillText(url, w / 2, 665);
+
+  const link = document.createElement("a");
+  link.download = "STATIC-Loyalty-QR-Card.png";
+  link.href = canvas.toDataURL("image/png");
+  link.click();
+}
+
+function printLoyaltyQrCard() {
+  const url = ($("#loyaltyQrUrlInput")?.value || "").trim() || DEFAULT_LOYALTY_PROD_URL;
+  const qrSvg = generateQRCodeSVG(url, 2);
+  const printSec = $("#printSection");
+  if (!printSec) return;
+
+  printSec.innerHTML = `
+    <div style="max-width:340px;margin:20px auto;padding:22px;border:3px solid #000;border-radius:14px;text-align:center;font-family:Inter,sans-serif;color:#000;background:#fff;">
+      <div style="font-size:11px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;">STATIC LOYALTY PASS</div>
+      <div style="font-size:20px;font-weight:900;margin:6px 0 10px;">SCAN FOR YOUR LOYALTY CARD</div>
+      <div style="width:210px;height:210px;margin:0 auto 10px;">${qrSvg}</div>
+      <div style="font-size:14px;font-weight:800;margin-top:6px;">Collect 3 Purchases = 1 FREE Sticker Sheet</div>
+      <div style="font-size:11.5px;margin-top:3px;">(Customized or from our stock!)</div>
+      <div style="font-family:monospace;font-size:11px;font-weight:800;margin-top:8px;padding-top:8px;border-top:1.5px dashed #000;">${escapeHtml(url)}</div>
+    </div>
+  `;
+  window.print();
+}
+
+function populateLoyaltyOrderImportSelect() {
+  const sel = $("#lylImportOrderSelect");
+  if (!sel) return;
+  sel.innerHTML = `<option value="">-- Choose an order from Orders tab to auto-fill --</option>`;
+  const orders = Array.isArray(allOrders) ? allOrders : [];
+  orders.forEach((o) => {
+    const items = Array.isArray(o.items) ? o.items : [];
+    const itemText = items.map((it) => `${it.name || it.itemName || "Item"} x${it.qty || it.quantity || 1}`).join(", ");
+    const opt = document.createElement("option");
+    opt.value = String(o.id);
+    opt.textContent = `#${formatOrderId(o.id)} — ${o.customerName || "Customer"} (${o.phone || "No phone"})${itemText ? " · " + itemText : ""}`;
+    sel.appendChild(opt);
+  });
+}
+
+(function initLoyaltyTabEvents() {
+  // Search input
+  const searchInput = $("#loyaltySearchInput");
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      loyaltySearchQuery = searchInput.value.trim();
+      renderLoyaltyCards();
+    });
+  }
+
+  // Sync / Import from Orders button
+  const syncBtn = $("#syncOrdersToLoyaltyBtn");
+  if (syncBtn) {
+    syncBtn.addEventListener("click", async () => {
+      const labelEl = $("#syncOrdersToLoyaltyLabel");
+      const origText = labelEl ? labelEl.textContent : "Import / Sync Orders";
+      syncBtn.disabled = true;
+      if (labelEl) labelEl.textContent = "Syncing Orders...";
+      try {
+        const res = await api("/api/loyalty/sync-orders", "POST");
+        if (res && Array.isArray(res.cards)) {
+          allLoyaltyCards = res.cards;
+          renderLoyaltyCards();
+        } else {
+          await loadLoyaltyCards();
+        }
+        if (labelEl) labelEl.textContent = `Synced (${allLoyaltyCards.length} Cards)`;
+        setTimeout(() => {
+          if (labelEl) labelEl.textContent = origText;
+        }, 2000);
+      } catch (err) {
+        alert("Could not sync orders: " + err.message);
+        if (labelEl) labelEl.textContent = origText;
+      } finally {
+        syncBtn.disabled = false;
+      }
+    });
+  }
+
+  // Filter chips
+  document.querySelectorAll("[data-loyalty-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-loyalty-filter]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      activeLoyaltyFilter = btn.dataset.loyaltyFilter || "all";
+      renderLoyaltyCards();
+    });
+  });
+
+  // KPI cards click-to-filter
+  document.querySelectorAll("[data-loyalty-kpi]").forEach((card) => {
+    card.addEventListener("click", () => {
+      const target = card.dataset.loyaltyKpi || "all";
+      activeLoyaltyFilter = target;
+      document.querySelectorAll("[data-loyalty-filter]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.loyaltyFilter === target);
+      });
+      renderLoyaltyCards();
+    });
+  });
+
+  // Open QR Modal
+  const openQrBtn = $("#openLoyaltyQrModalBtn");
+  if (openQrBtn) {
+    openQrBtn.addEventListener("click", () => {
+      updateLoyaltyQrModalPreview();
+      $("#loyaltyQrModal")?.classList.remove("hidden");
+    });
+  }
+
+  const qrUrlInput = $("#loyaltyQrUrlInput");
+  if (qrUrlInput) {
+    qrUrlInput.addEventListener("input", updateLoyaltyQrModalPreview);
+  }
+
+  $("#setLoyaltyUrlProdBtn")?.addEventListener("click", () => {
+    if (qrUrlInput) {
+      qrUrlInput.value = DEFAULT_LOYALTY_PROD_URL;
+      updateLoyaltyQrModalPreview();
+    }
+  });
+  $("#setLoyaltyUrlLocalBtn")?.addEventListener("click", () => {
+    if (qrUrlInput) {
+      qrUrlInput.value = "http://localhost:3000/loyalty";
+      updateLoyaltyQrModalPreview();
+    }
+  });
+  $("#copyLoyaltyUrlBtn")?.addEventListener("click", () => {
+    if (qrUrlInput) {
+      navigator.clipboard?.writeText(qrUrlInput.value.trim());
+      const btn = $("#copyLoyaltyUrlBtn");
+      if (btn) {
+        const orig = btn.textContent;
+        btn.textContent = "Copied";
+        setTimeout(() => { btn.textContent = orig; }, 1500);
+      }
+    }
+  });
+  $("#inlineCopyLoyaltyUrlBtn")?.addEventListener("click", () => {
+    const url = ($("#loyaltyQrUrlInput")?.value || "").trim() || DEFAULT_LOYALTY_PROD_URL;
+    navigator.clipboard?.writeText(url);
+    const btn = $("#inlineCopyLoyaltyUrlBtn");
+    if (btn) {
+      const orig = btn.textContent;
+      btn.textContent = "Copied!";
+      setTimeout(() => { btn.textContent = orig; }, 1500);
+    }
+  });
+  $("#downloadLoyaltyQrPngBtn")?.addEventListener("click", downloadLoyaltyQrCardPng);
+  $("#inlineDownloadLoyaltyQrBtn")?.addEventListener("click", downloadLoyaltyQrCardPng);
+  $("#printLoyaltyQrCardBtn")?.addEventListener("click", printLoyaltyQrCard);
+  $("#inlinePrintLoyaltyQrBtn")?.addEventListener("click", printLoyaltyQrCard);
+
+  // Render the live production QR code immediately inside the Loyalty tab
+  updateLoyaltyQrModalPreview();
+
+  // Open Add Loyalty Modal & Populate Order Import Dropdown
+  $("#openAddLoyaltyBtn")?.addEventListener("click", () => {
+    $("#loyaltyAddForm")?.reset();
+    if ($("#lylAddError")) $("#lylAddError").textContent = "";
+    populateLoyaltyOrderImportSelect();
+    $("#loyaltyAddModal")?.classList.remove("hidden");
+  });
+
+  // Auto-fill form when picking an existing order from dropdown
+  $("#lylImportOrderSelect")?.addEventListener("change", (e) => {
+    const ordId = e.target.value;
+    if (!ordId) return;
+    const ord = (allOrders || []).find((o) => String(o.id) === String(ordId));
+    if (!ord) return;
+    const items = Array.isArray(ord.items) ? ord.items : [];
+    const itemSummary = items.map((it) => `${it.name || it.itemName || "Item"} x${it.qty || it.quantity || 1}`).join(", ");
+    if ($("#lylAddName")) $("#lylAddName").value = ord.customerName || "";
+    if ($("#lylAddPhone")) $("#lylAddPhone").value = ord.phone || "";
+    if ($("#lylAddOrderRef")) {
+      $("#lylAddOrderRef").value = `Order #${formatOrderId(ord.id)}${itemSummary ? " (" + itemSummary + ")" : ""}`;
+    }
+  });
+
+  // Submit Add Loyalty Form
+  $("#loyaltyAddForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#lylAddError");
+    if (errEl) errEl.textContent = "";
+    try {
+      const res = await api("/api/loyalty", "POST", {
+        customerName: $("#lylAddName").value.trim(),
+        phone: $("#lylAddPhone").value.trim(),
+        instagram: $("#lylAddInstagram").value.trim(),
+        stampsToAdd: Number($("#lylAddStamps").value) || 1,
+        orderRef: $("#lylAddOrderRef").value.trim(),
+        rewardType: $("#lylAddRewardType").value,
+        rewardChoice: $("#lylAddRewardChoice").value.trim(),
+        note: $("#lylAddNote").value.trim(),
+      });
+      if (res && res.card) {
+        await loadLoyaltyCards();
+        $("#loyaltyAddModal")?.classList.add("hidden");
+      }
+    } catch (err) {
+      if (errEl) errEl.textContent = err.message;
+    }
+  });
+
+  // Detail Modal Actions
+  $("#lylDetailPlusBtn")?.addEventListener("click", () => {
+    if (activeLoyaltyDetailId) quickAdjustLoyaltyStamp(activeLoyaltyDetailId, 1);
+  });
+  $("#lylDetailMinusBtn")?.addEventListener("click", () => {
+    if (activeLoyaltyDetailId) quickAdjustLoyaltyStamp(activeLoyaltyDetailId, -1);
+  });
+  $("#lylDetailRedeemBtn")?.addEventListener("click", () => {
+    if (activeLoyaltyDetailId) {
+      $("#loyaltyDetailModal")?.classList.add("hidden");
+      openLoyaltyRedeemModal(activeLoyaltyDetailId);
+    }
+  });
+
+  // Save Edit Loyalty Form
+  $("#loyaltyEditForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = $("#lylEditId").value;
+    if (!id) return;
+    try {
+      const updated = await api(`/api/loyalty/${id}`, "PUT", {
+        customerName: $("#lylEditName").value.trim(),
+        phone: $("#lylEditPhone").value.trim(),
+        instagram: $("#lylEditInstagram").value.trim(),
+        email: $("#lylEditEmail").value.trim(),
+        stamps: Number($("#lylEditStamps").value) || 0,
+        totalPurchases: Number($("#lylEditTotalPurchases").value) || 0,
+        rewardsRedeemed: Number($("#lylEditRedeemed").value) || 0,
+        rewardType: $("#lylEditRewardType").value,
+        rewardChoice: $("#lylEditRewardChoice").value.trim(),
+        notes: $("#lylEditNotes").value.trim(),
+      });
+      const idx = allLoyaltyCards.findIndex((c) => c.id === id);
+      if (idx !== -1 && updated) allLoyaltyCards[idx] = updated;
+      renderLoyaltyCards();
+      $("#loyaltyDetailModal")?.classList.add("hidden");
+    } catch (err) {
+      alert("Could not save changes: " + err.message);
+    }
+  });
+
+  // Delete Loyalty Card
+  $("#lylDetailDeleteBtn")?.addEventListener("click", async () => {
+    const id = $("#lylEditId").value;
+    if (!id) return;
+    const card = allLoyaltyCards.find((c) => c.id === id);
+    if (!confirm(`Delete loyalty card for "${card?.customerName || "this customer"}"?\n\nThis cannot be undone.`)) return;
+    try {
+      await api(`/api/loyalty/${id}`, "DELETE");
+      allLoyaltyCards = allLoyaltyCards.filter((c) => c.id !== id);
+      renderLoyaltyCards();
+      $("#loyaltyDetailModal")?.classList.add("hidden");
+    } catch (err) {
+      alert("Could not delete card: " + err.message);
+    }
+  });
+
+  // Submit Redeem Free Sticker Sheet Form
+  $("#loyaltyRedeemForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = $("#lylRedeemCardId").value;
+    if (!id) return;
+    const deductStock = $("#lylRedeemDeductStockCheck")?.checked || false;
+    const stockId = $("#lylRedeemStockSelect")?.value || "";
+    try {
+      const updated = await api(`/api/loyalty/${id}/redeem`, "POST", {
+        rewardType: $("#lylRedeemType").value,
+        rewardChoice: $("#lylRedeemChoice").value.trim(),
+        deductStock,
+        stockId,
+        note: $("#lylRedeemNote").value.trim(),
+      });
+      const idx = allLoyaltyCards.findIndex((c) => c.id === id);
+      if (idx !== -1 && updated) allLoyaltyCards[idx] = updated;
+      renderLoyaltyCards();
+      if (deductStock && stockId && typeof loadStock === "function") {
+        loadStock();
+      }
+      $("#loyaltyRedeemModal")?.classList.add("hidden");
+    } catch (err) {
+      alert("Could not redeem reward: " + err.message);
+    }
+  });
+})();

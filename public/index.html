@@ -74,6 +74,11 @@
           <svg class="nav-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4 4a2 2 0 00-2 2v8a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2H4zm2 5a2 2 0 104 0 2 2 0 00-4 0zm7-1a1 1 0 100 2h1a1 1 0 100-2h-1z" clip-rule="evenodd"/></svg>
           <span>Brand Funds</span>
         </button>
+        <button class="nav-item" data-tab="loyalty" id="navLoyalty" title="QR Loyalty Cards — 3 purchases = 1 Free Sticker Sheet">
+          <svg class="nav-icon" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5 5a3 3 0 015-2.236A3 3 0 0114.83 6H16a2 2 0 110 4h-5V9a1 1 0 10-2 0v1H4a2 2 0 110-4h1.17C5.06 5.687 5 5.35 5 5zm4 1V5a1 1 0 10-1 1h1zm3 0a1 1 0 10-1-1v1h1z" clip-rule="evenodd"/><path d="M9 11H3v5a2 2 0 002 2h4v-7zM11 18h4a2 2 0 002-2v-5h-6v7z"/></svg>
+          <span>Loyalty Cards</span>
+          <span class="nav-badge hidden" id="loyaltyReadyBadge" style="background:#f59e0b;color:#fff;">0</span>
+        </button>
         <button class="nav-item founder-only hidden" data-tab="customers" id="navCustomers">
           <svg class="nav-icon" viewBox="0 0 20 20" fill="currentColor"><path d="M13 6a3 3 0 11-6 0 3 3 0 016 0zM18 8a2 2 0 11-4 0 2 2 0 014 0zM14 15a4 4 0 00-8 0v1h8v-1zM6 8a2 2 0 11-4 0 2 2 0 014 0zM16 18v-1a4.978 4.978 0 00-.86-2.788A3.001 3.001 0 0119 17v1h-3zM4.138 15.212A4.98 4.98 0 004 17v1H1v-1a3 3 0 013.138-2.788z"/></svg>
           <span>Customers</span>
@@ -1301,6 +1306,154 @@
             </thead>
             <tbody id="customersBody"></tbody>
           </table>
+        </div>
+      </section>
+
+      <!-- ── LOYALTY CARDS TAB (QR HIDDEN PAGE TRACKING) ── -->
+      <section id="tab-loyalty" class="tab-panel">
+        <div class="panel-header stock-panel-header">
+          <div>
+            <h2>Loyalty Cards &amp; Free Sticker Sheet Rewards</h2>
+            <p class="tagline" style="margin-top:2px;">Orders are tracked automatically by phone number — after 3 purchases, customer gets 1 Free Sticker Sheet (Customized or From Stock)</p>
+          </div>
+          <div class="stock-header-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="syncOrdersToLoyaltyBtn" class="ghost-btn" style="display:flex;align-items:center;gap:6px;font-size:13px;" title="Automatically import all customers and purchases from the Orders tab">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg>
+              <span id="syncOrdersToLoyaltyLabel">Import / Sync Orders</span>
+            </button>
+            <button type="button" id="openLoyaltyQrModalBtn" class="ghost-btn" style="display:flex;align-items:center;gap:6px;font-size:13px;">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+              <span>QR Code &amp; Hidden Link</span>
+            </button>
+            <button type="button" id="openAddLoyaltyBtn" class="primary-btn" style="display:flex;align-items:center;gap:6px;">
+              <svg viewBox="0 0 20 20" fill="currentColor" width="14" height="14"><path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd"/></svg>
+              <span>Add Card / Stamp</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Loyalty KPI Summary Cards -->
+        <div class="summary-grid stock-summary-grid" id="loyaltySummaryGrid" style="margin-bottom:18px;">
+          <div class="summary-card stock-kpi-card" data-loyalty-kpi="all" style="cursor:pointer;">
+            <div class="summary-icon summary-icon-stock-total">
+              <svg viewBox="0 0 20 20" fill="currentColor"><path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zM17 6a3 3 0 11-6 0 3 3 0 016 0zM12.93 17c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z"/></svg>
+            </div>
+            <div class="summary-info">
+              <div class="summary-label">Total Loyalty Cards</div>
+              <div class="summary-amount" id="loyaltyKpiTotalCards">0</div>
+            </div>
+          </div>
+
+          <div class="summary-card stock-kpi-card" data-loyalty-kpi="in_progress" style="cursor:pointer;">
+            <div class="summary-icon summary-icon-stock-units">
+              <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+            </div>
+            <div class="summary-info">
+              <div class="summary-label">Active Stamps Logged</div>
+              <div class="summary-amount" id="loyaltyKpiActiveStamps">0 stamps</div>
+            </div>
+          </div>
+
+          <div class="summary-card stock-kpi-card stock-kpi-alert" data-loyalty-kpi="ready" style="cursor:pointer;">
+            <div class="summary-icon summary-icon-stock-alert" style="background:rgba(245,158,11,0.15);color:#f59e0b;">
+              <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5 5a3 3 0 015-2.236A3 3 0 0114.83 6H16a2 2 0 110 4h-5V9a1 1 0 10-2 0v1H4a2 2 0 110-4h1.17C5.06 5.687 5 5.35 5 5zm4 1V5a1 1 0 10-1 1h1zm3 0a1 1 0 10-1-1v1h1z" clip-rule="evenodd"/><path d="M9 11H3v5a2 2 0 002 2h4v-7zM11 18h4a2 2 0 002-2v-5h-6v7z"/></svg>
+            </div>
+            <div class="summary-info">
+              <div class="summary-label">Rewards Ready (3/3)</div>
+              <div class="summary-amount" id="loyaltyKpiReadyCount">0 ready</div>
+            </div>
+          </div>
+
+          <div class="summary-card stock-kpi-card" data-loyalty-kpi="redeemed" style="cursor:pointer;">
+            <div class="summary-icon summary-icon-stock-val" style="background:rgba(16,185,129,0.15);color:#10b981;">
+              <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M6.267 3.455a3.066 3.066 0 001.745-.723 3.066 3.066 0 013.976 0 3.066 3.066 0 001.745.723 3.066 3.066 0 012.812 2.812c.051.643.304 1.254.723 1.745a3.066 3.066 0 010 3.976 3.066 3.066 0 00-.723 1.745 3.066 3.066 0 01-2.812 2.812 3.066 3.066 0 00-1.745.723 3.066 3.066 0 01-3.976 0 3.066 3.066 0 00-1.745-.723 3.066 3.066 0 01-2.812-2.812 3.066 3.066 0 00-.723-1.745 3.066 3.066 0 010-3.976 3.066 3.066 0 00.723-1.745 3.066 3.066 0 012.812-2.812zm7.44 5.252a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+            </div>
+            <div class="summary-info">
+              <div class="summary-label">Free Sheets Redeemed</div>
+              <div class="summary-amount" id="loyaltyKpiRedeemedCount">0 sheets</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Inline Live Production QR Code Banner -->
+        <div class="card" style="margin-bottom:18px;padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;border:1px solid var(--border);background:var(--surface-raised);border-radius:14px;">
+          <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+            <div id="loyaltyInlineQrSvgWrap" style="width:104px;height:104px;background:#ffffff;padding:6px;border-radius:10px;border:1px solid #d4c9b5;display:flex;align-items:center;justify-content:center;flex-shrink:0;"></div>
+            <div>
+              <div style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:var(--accent);margin-bottom:4px;">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                <span>Live Production QR Code (Hidden Loyalty Page)</span>
+              </div>
+              <div style="font-size:15px;font-weight:700;color:var(--text);margin-bottom:4px;">Scan with Phone Camera to Open Customer Loyalty Card</div>
+              <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:6px;">Hidden from the public storefront navigation — customers access it by scanning this QR code.</div>
+              <code id="loyaltyInlineUrlDisplay" style="font-family:var(--font-mono);font-size:12px;background:var(--surface);padding:4px 10px;border-radius:6px;border:1px solid var(--border);color:var(--text);display:inline-block;">https://staticeg.vercel.app/loyalty</code>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button type="button" id="inlineCopyLoyaltyUrlBtn" class="ghost-btn" style="font-size:12.5px;padding:7px 12px;">Copy Live Link</button>
+            <a href="https://staticeg.vercel.app/loyalty" target="_blank" rel="noopener" id="inlineOpenLoyaltyLink" class="ghost-btn" style="font-size:12.5px;padding:7px 12px;text-decoration:none;">Open Live Page ↗</a>
+            <button type="button" id="inlineDownloadLoyaltyQrBtn" class="primary-btn" style="background:#10b981;border-color:#059669;font-size:12.5px;padding:7px 14px;display:inline-flex;align-items:center;gap:6px;">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Download QR PNG</span>
+            </button>
+            <button type="button" id="inlinePrintLoyaltyQrBtn" class="primary-btn" style="font-size:12.5px;padding:7px 14px;display:inline-flex;align-items:center;gap:6px;">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+              <span>Print QR Pass</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Loyalty Search & Filter Toolbar -->
+        <div class="stock-toolbar-wrap" style="margin-bottom:16px;">
+          <div class="stock-toolbar-search-row">
+            <div class="stock-search-box">
+              <svg class="stock-search-icon lucide lucide-search" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+              <input type="text" id="loyaltySearchInput" placeholder="Search customer name, phone, @instagram, reward code, or sticker sheet choice..." autocomplete="off" />
+            </div>
+          </div>
+
+          <div class="stock-toolbar-controls-row">
+            <div class="stock-filter-chips" id="loyaltyFilterChips">
+              <button type="button" class="stock-chip active" data-loyalty-filter="all">All (<span id="countLoyaltyAll">0</span>)</button>
+              <button type="button" class="stock-chip chip-warning" data-loyalty-filter="ready" style="display:inline-flex;align-items:center;gap:5px;">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>
+                <span>Reward Ready 3/3 (<span id="countLoyaltyReady">0</span>)</span>
+              </button>
+              <button type="button" class="stock-chip" data-loyalty-filter="in_progress">In Progress 1-2/3 (<span id="countLoyaltyProgress">0</span>)</button>
+              <button type="button" class="stock-chip" data-loyalty-filter="custom" style="display:inline-flex;align-items:center;gap:5px;">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+                <span>Custom Sheet (<span id="countLoyaltyCustom">0</span>)</span>
+              </button>
+              <button type="button" class="stock-chip" data-loyalty-filter="stock" style="display:inline-flex;align-items:center;gap:5px;">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+                <span>Stock Sheet (<span id="countLoyaltyStock">0</span>)</span>
+              </button>
+              <button type="button" class="stock-chip" data-loyalty-filter="redeemed" style="display:inline-flex;align-items:center;gap:5px;">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                <span>Redeemed (<span id="countLoyaltyRedeemed">0</span>)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Loyalty Table -->
+        <div class="table-wrapper">
+          <table class="data-table" id="loyaltyTable">
+            <thead>
+              <tr>
+                <th>Customer &amp; Code</th>
+                <th>3-Purchase Progress</th>
+                <th>Free Sheet Preference</th>
+                <th>Redeemed</th>
+                <th>Automatically Tracked Orders</th>
+                <th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="loyaltyBody"></tbody>
+          </table>
+          <p id="loyaltyEmpty" class="empty-state hidden">No loyalty cards yet. Share the QR code or click "+ Add Card / Stamp" to log the first customer!</p>
         </div>
       </section>
 
@@ -2673,6 +2826,295 @@
     </div>
   </div>
 
+  <!-- LOYALTY QR CODE & HIDDEN LINK MODAL -->
+  <div id="loyaltyQrModal" class="modal hidden">
+    <div class="modal-card" style="max-width:500px;width:92vw;">
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;">Loyalty Card QR Code &amp; Hidden Link</h3>
+          <p class="tagline" style="margin-top:2px;font-size:12px;">Customers scan this QR code to open the hidden Loyalty Card form</p>
+        </div>
+        <button type="button" class="modal-close-btn" data-close="loyaltyQrModal">&#x2715;</button>
+      </div>
+      <div style="padding:18px 22px 22px;display:flex;flex-direction:column;gap:14px;">
+        <div class="form-field">
+          <label>Live Production Loyalty URL</label>
+          <div style="display:flex;gap:6px;">
+            <input type="text" id="loyaltyQrUrlInput" value="https://staticeg.vercel.app/loyalty" style="flex:1;font-family:var(--font-mono);font-size:12px;" />
+            <button type="button" id="copyLoyaltyUrlBtn" class="ghost-btn" style="white-space:nowrap;padding:0 12px;font-size:12.5px;">Copy Link</button>
+          </div>
+          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+            <button type="button" class="ghost-btn btn-xs" id="setLoyaltyUrlProdBtn" style="font-size:11px;padding:3px 8px;">Production Website</button>
+            <button type="button" class="ghost-btn btn-xs" id="setLoyaltyUrlLocalBtn" style="font-size:11px;padding:3px 8px;">Localhost (:3000)</button>
+            <a id="openLoyaltyHiddenPageLink" href="https://staticeg.vercel.app/loyalty" target="_blank" rel="noopener" class="ghost-btn btn-xs" style="font-size:11px;padding:3px 8px;text-decoration:none;">Open Page ↗</a>
+          </div>
+        </div>
+
+        <!-- Scannable QR Code Card Preview -->
+        <div id="loyaltyQrCardPreview" style="background:#ffffff;border:2px solid var(--border);border-radius:14px;padding:20px;text-align:center;color:#1a0e08;display:flex;flex-direction:column;align-items:center;gap:8px;">
+          <div style="font-size:11px;font-weight:800;letter-spacing:2px;text-transform:uppercase;color:#7a4a2a;">STATIC LOYALTY CLUB</div>
+          <div style="font-size:16px;font-weight:800;color:#1a0e08;">Scan for Your Loyalty Card</div>
+          <div id="loyaltyQrSvgWrap" style="width:190px;height:190px;display:flex;align-items:center;justify-content:center;margin:4px auto;background:#fff;padding:6px;border-radius:8px;border:1px solid #e8dfd0;"></div>
+          <div style="font-size:12.5px;font-weight:700;color:#2c1810;">Collect 3 Purchases = 1 FREE Sticker Sheet</div>
+          <div style="font-size:11px;color:#5c3620;">(Customized just for you or from our stock!)</div>
+          <div style="font-family:monospace;font-size:11px;font-weight:700;background:#f5f0e8;padding:3px 10px;border-radius:6px;color:#2c1810;">https://staticeg.vercel.app/loyalty</div>
+        </div>
+
+        <div class="modal-actions" style="margin-top:4px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="ghost-btn" data-close="loyaltyQrModal">Close</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="downloadLoyaltyQrPngBtn" class="primary-btn" style="background:#10b981;border-color:#059669;display:inline-flex;align-items:center;gap:6px;">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Download QR Card PNG</span>
+            </button>
+            <button type="button" id="printLoyaltyQrCardBtn" class="primary-btn" style="display:inline-flex;align-items:center;gap:6px;">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+              <span>Print QR Pass</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADD LOYALTY CARD / STAMP MODAL -->
+  <div id="loyaltyAddModal" class="modal hidden">
+    <div class="modal-card" style="max-width:480px;width:92vw;">
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;">Add Customer Loyalty Card / Stamp</h3>
+          <p class="tagline" style="margin-top:2px;font-size:12px;">Import from an order or enter details to add stamps</p>
+        </div>
+        <button type="button" class="modal-close-btn" data-close="loyaltyAddModal">&#x2715;</button>
+      </div>
+      <form id="loyaltyAddForm" style="padding:18px 22px 22px;display:flex;flex-direction:column;gap:12px;">
+        <div class="form-field" style="background:var(--surface-raised);padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
+          <label style="display:flex;align-items:center;gap:6px;">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Quick Import from Existing Order <span class="opt">(auto-fills customer &amp; order)</span></span>
+          </label>
+          <select id="lylImportOrderSelect" class="inline-select" style="width:100%;height:36px;margin-top:4px;">
+            <option value="">-- Choose an order from Orders tab to auto-fill --</option>
+          </select>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="form-field">
+            <label>Customer Name <span class="req">*</span></label>
+            <input type="text" id="lylAddName" placeholder="e.g. Mariam Ahmed" required />
+          </div>
+          <div class="form-field">
+            <label>Phone Number <span class="req">*</span></label>
+            <input type="tel" id="lylAddPhone" placeholder="01000000000" required />
+          </div>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="form-field">
+            <label>Instagram <span class="opt">(optional)</span></label>
+            <input type="text" id="lylAddInstagram" placeholder="@username" />
+          </div>
+          <div class="form-field">
+            <label>Stamps to Add <span class="req">*</span></label>
+            <input type="number" id="lylAddStamps" value="1" min="1" max="20" required />
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label>Order # / What They Purchased <span class="req">*</span></label>
+          <input type="text" id="lylAddOrderRef" placeholder="e.g. Order #1018 or Fine Arts Sheet" required />
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="form-field">
+            <label>Free Sheet Preference</label>
+            <select id="lylAddRewardType" class="inline-select" style="width:100%;height:38px;">
+              <option value="stock">From Our Stock</option>
+              <option value="custom">Customized Sheet</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Sheet Choice / Idea</label>
+            <input type="text" id="lylAddRewardChoice" placeholder="Sheet name or custom theme..." />
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label>Note <span class="opt">(optional)</span></label>
+          <input type="text" id="lylAddNote" placeholder="Any extra notes..." />
+        </div>
+
+        <p id="lylAddError" class="error-text"></p>
+
+        <div class="modal-actions" style="margin-top:4px;">
+          <button type="button" class="ghost-btn" data-close="loyaltyAddModal">Cancel</button>
+          <button type="submit" class="primary-btn">Save &amp; Stamp Card</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- LOYALTY CARD DETAIL & HISTORY MODAL -->
+  <div id="loyaltyDetailModal" class="modal hidden">
+    <div class="modal-card wide-modal" style="max-width:560px;width:94vw;">
+      <div class="modal-header">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <h3 id="lylDetailTitle" style="margin:0;">Loyalty Card Details</h3>
+            <span id="lylDetailCodeBadge" style="font-family:var(--font-mono);font-size:11.5px;font-weight:700;color:var(--accent);background:var(--surface-raised);padding:2px 8px;border-radius:6px;border:1px solid var(--border);">LYL-XXXX</span>
+          </div>
+          <p class="tagline" id="lylDetailSubtitle" style="margin-top:2px;font-size:12px;">3 Purchases = 1 Free Sticker Sheet</p>
+        </div>
+        <button type="button" class="modal-close-btn" data-close="loyaltyDetailModal">&#x2715;</button>
+      </div>
+
+      <form id="loyaltyEditForm" style="padding:16px 22px 22px;display:flex;flex-direction:column;gap:12px;">
+        <input type="hidden" id="lylEditId" />
+
+        <!-- Visual 5-Stamp Status Banner -->
+        <div id="lylDetailStampBanner" style="background:var(--surface-raised);border:1px solid var(--border);border-radius:12px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted);letter-spacing:0.5px;">Current Stamp Progress</div>
+            <div id="lylDetailVisualDots" style="font-size:18px;margin-top:4px;letter-spacing:3px;display:flex;align-items:center;"></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" id="lylDetailMinusBtn" class="ghost-btn" style="padding:6px 12px;font-weight:700;" title="Remove 1 stamp">-1</button>
+            <button type="button" id="lylDetailPlusBtn" class="ghost-btn" style="padding:6px 12px;font-weight:700;" title="Add 1 stamp">+1 Stamp</button>
+            <button type="button" id="lylDetailRedeemBtn" class="primary-btn" style="padding:6px 14px;font-size:12.5px;background:#10b981;border-color:#059669;display:inline-flex;align-items:center;gap:5px;">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>
+              <span>Redeem Free Sheet</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="form-field">
+            <label>Customer Name <span class="req">*</span></label>
+            <input type="text" id="lylEditName" required />
+          </div>
+          <div class="form-field">
+            <label>Phone Number <span class="req">*</span></label>
+            <input type="tel" id="lylEditPhone" required />
+          </div>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="form-field">
+            <label>Instagram Handle</label>
+            <input type="text" id="lylEditInstagram" placeholder="@username" />
+          </div>
+          <div class="form-field">
+            <label>Email</label>
+            <input type="email" id="lylEditEmail" placeholder="customer@email.com" />
+          </div>
+        </div>
+
+        <div class="form-grid form-grid-3">
+          <div class="form-field">
+            <label>Active Stamps</label>
+            <input type="number" id="lylEditStamps" min="0" required />
+          </div>
+          <div class="form-field">
+            <label>Total Purchases</label>
+            <input type="number" id="lylEditTotalPurchases" min="0" required />
+          </div>
+          <div class="form-field">
+            <label>Sheets Redeemed</label>
+            <input type="number" id="lylEditRedeemed" min="0" required />
+          </div>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <div class="form-field">
+            <label>Free Sheet Preference</label>
+            <select id="lylEditRewardType" class="inline-select" style="width:100%;height:38px;">
+              <option value="stock">From Our Stock</option>
+              <option value="custom">Customized Sheet</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Chosen Sheet / Custom Idea</label>
+            <input type="text" id="lylEditRewardChoice" placeholder="Sheet name or custom idea..." />
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label>Notes</label>
+          <input type="text" id="lylEditNotes" placeholder="Notes..." />
+        </div>
+
+        <!-- Stamp & Redemption History Log -->
+        <div style="background:var(--surface-raised);border:1px solid var(--border);border-radius:10px;padding:10px 14px;max-height:190px;overflow-y:auto;">
+          <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--text-muted);letter-spacing:0.5px;margin-bottom:6px;">Stamp &amp; Redemption History</div>
+          <div id="lylDetailHistoryList" style="display:flex;flex-direction:column;gap:6px;font-size:12.5px;"></div>
+        </div>
+
+        <div class="modal-actions" style="margin-top:4px;display:flex;justify-content:space-between;align-items:center;">
+          <button type="button" id="lylDetailDeleteBtn" class="primary-btn danger" style="padding:8px 14px;font-size:13px;">Delete Card</button>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="ghost-btn" data-close="loyaltyDetailModal">Close</button>
+            <button type="submit" class="primary-btn" style="padding:8px 18px;font-size:13px;">Save Changes</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- REDEEM FREE STICKER SHEET MODAL -->
+  <div id="loyaltyRedeemModal" class="modal hidden">
+    <div class="modal-card" style="max-width:460px;width:92vw;">
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;display:flex;align-items:center;gap:7px;">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:#10b981;"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>
+            <span>Redeem 1 Free Sticker Sheet</span>
+          </h3>
+          <p class="tagline" id="lylRedeemCustomerLabel" style="margin-top:2px;font-size:12px;">Deducts 3 stamps &amp; logs 1 Free Sticker Sheet reward</p>
+        </div>
+        <button type="button" class="modal-close-btn" data-close="loyaltyRedeemModal">&#x2715;</button>
+      </div>
+      <form id="loyaltyRedeemForm" style="padding:18px 22px 22px;display:flex;flex-direction:column;gap:12px;">
+        <input type="hidden" id="lylRedeemCardId" />
+
+        <div class="form-field">
+          <label>Reward Sheet Type <span class="req">*</span></label>
+          <select id="lylRedeemType" class="inline-select" style="width:100%;height:38px;">
+            <option value="stock">From Our Stock</option>
+            <option value="custom">Customized Sticker Sheet</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label>Sticker Sheet Given / Custom Description <span class="req">*</span></label>
+          <input type="text" id="lylRedeemChoice" placeholder="e.g. Fine Arts Sheet or Custom Cat Sheet" required />
+        </div>
+
+        <div class="form-field" id="lylRedeemStockDeductWrap" style="background:var(--surface-raised);padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:6px;">
+            <input type="checkbox" id="lylRedeemDeductStockCheck" />
+            <span style="font-size:12.5px;font-weight:600;">Also deduct 1 unit from Warehouse Stock</span>
+          </label>
+          <select id="lylRedeemStockSelect" class="inline-select" style="width:100%;height:36px;">
+            <option value="">-- Select warehouse stock item to deduct 1 unit --</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label>Redemption Note <span class="opt">(optional)</span></label>
+          <input type="text" id="lylRedeemNote" placeholder="e.g. Sent with Order #1025" />
+        </div>
+
+        <div class="modal-actions" style="margin-top:6px;">
+          <button type="button" class="ghost-btn" data-close="loyaltyRedeemModal">Cancel</button>
+          <button type="submit" class="primary-btn" style="background:#10b981;border-color:#059669;display:inline-flex;align-items:center;gap:6px;">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+            <span>Confirm Free Sheet Redemption</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- MOBILE BOTTOM NAV -->
   <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Bottom navigation">
     <button type="button" class="mobile-nav-btn active" data-tab="orders">
@@ -2700,6 +3142,10 @@
     <button type="button" class="mobile-nav-btn" data-tab="brand-funds">
       <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4 4a2 2 0 00-2 2v8a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2H4zm2 5a2 2 0 104 0 2 2 0 00-4 0zm7-1a1 1 0 100 2h1a1 1 0 100-2h-1z" clip-rule="evenodd"/></svg>
       <span>Funds</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-tab="loyalty">
+      <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5 5a3 3 0 015-2.236A3 3 0 0114.83 6H16a2 2 0 110 4h-5V9a1 1 0 10-2 0v1H4a2 2 0 110-4h1.17C5.06 5.687 5 5.35 5 5zm4 1V5a1 1 0 10-1 1h1zm3 0a1 1 0 10-1-1v1h1z" clip-rule="evenodd"/><path d="M9 11H3v5a2 2 0 002 2h4v-7zM11 18h4a2 2 0 002-2v-5h-6v7z"/></svg>
+      <span>Loyalty</span>
     </button>
     <button type="button" class="mobile-nav-btn founder-only hidden" data-tab="team">
       <svg viewBox="0 0 20 20" fill="currentColor"><path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zM17 6a3 3 0 11-6 0 3 3 0 016 0zM12.93 17c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z"/></svg>

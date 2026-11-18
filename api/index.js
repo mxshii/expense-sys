@@ -926,6 +926,226 @@ app.delete("/api/orders/:id", requireLogin, requireFounder, withDB, async (req, 
   res.json({ ok: true });
 });
 
+// ─── LOYALTY CARDS (5 Purchases = 1 Free Sticker Sheet) ──────────────────────
+
+// Public lookup by phone or reward code (for hidden QR page)
+app.get("/api/loyalty/public", withDB, async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    try { await db.syncAllOrdersToLoyalty(); } catch (_) {}
+    const { phone, code } = req.query;
+    if (phone) {
+      const cleanPhone = db.normalizeLoyaltyPhone(phone);
+      const card = await db.getLoyaltyCardByPhone(cleanPhone);
+      if (!card) {
+        return res.json({
+          ok: true,
+          isEmpty: true,
+          card: {
+            customerName: "",
+            phone: cleanPhone,
+            stamps: 0,
+            totalPurchases: 0,
+            rewardsRedeemed: 0,
+            rewardType: "stock",
+            rewardChoice: "",
+            rewardCode: "LYL-NEW",
+            history: [],
+          },
+        });
+      }
+      return res.json({ ok: true, card });
+    }
+    if (code) {
+      const card = await db.getLoyaltyCardByCode(code);
+      if (!card) return res.status(404).json({ error: "No loyalty card found with this reward code." });
+      return res.json({ ok: true, card });
+    }
+    res.status(400).json({ error: "Phone number or reward code is required" });
+  } catch (err) {
+    console.error("public loyalty lookup error:", err.message);
+    res.status(500).json({ error: "Could not look up loyalty card" });
+  }
+});
+
+// Public QR form submission (customer claims their 3/3 Free Sticker Sheet choice)
+app.post("/api/loyalty/public", withDB, async (req, res) => {
+  try {
+    try { await db.syncAllOrdersToLoyalty(); } catch (_) {}
+    const body = req.body || {};
+    if (body.action === "claim_reward" || body.action === "update_preference") {
+      const existing = await db.getLoyaltyCardByPhone(body.phone);
+      if (!existing) return res.status(404).json({ error: "No orders found for this phone number yet." });
+      if (existing.stamps < 3) {
+        return res.status(400).json({ error: `You currently have ${existing.stamps}/3 purchases. Reach 3 purchases to choose your Free Sticker Sheet!` });
+      }
+      const updated = await db.updateLoyaltyCard(existing.id, {
+        customerName: body.customerName || existing.customerName,
+        instagram: body.instagram !== undefined ? body.instagram : existing.instagram,
+        email: body.email !== undefined ? body.email : existing.email,
+        rewardType: body.rewardType,
+        rewardChoice: body.rewardChoice,
+        notes: body.note !== undefined ? body.note : existing.notes,
+      });
+      return res.json({ ok: true, card: updated, rewardUnlocked: updated.stamps >= 3 });
+    }
+
+    const customerName = String(body.customerName || body.name || "").trim();
+    const phone = String(body.phone || "").trim();
+    const orderRef = String(body.orderRef || body.orderId || body.itemBought || "").trim();
+    if (!customerName) return res.status(400).json({ error: "Please enter your full name." });
+    if (!phone || phone.replace(/\D+/g, "").length < 8) {
+      return res.status(400).json({ error: "Please enter a valid phone number." });
+    }
+    if (!orderRef) {
+      return res.status(400).json({ error: "Please enter your Order # or what you purchased." });
+    }
+
+    const { card, isNew } = await db.submitLoyaltyPurchase({
+      customerName,
+      phone,
+      email: body.email,
+      instagram: body.instagram,
+      orderRef,
+      rewardType: body.rewardType,
+      rewardChoice: body.rewardChoice,
+      note: body.note || body.notes,
+      by: "customer_qr",
+    });
+
+    res.json({
+      ok: true,
+      isNew,
+      rewardUnlocked: card.stamps >= 3,
+      card,
+    });
+  } catch (err) {
+    if (err.alreadyStamped) {
+      return res.status(400).json({
+        error: err.message,
+        alreadyStamped: true,
+        card: err.card,
+      });
+    }
+    console.error("public loyalty submit error:", err.message);
+    res.status(500).json({ error: err.message || "Could not submit loyalty card" });
+  }
+});
+
+// Admin: list all loyalty cards
+app.get("/api/loyalty", requireLogin, withDB, async (req, res) => {
+  try {
+    const cards = await db.getLoyaltyCards();
+    res.json(cards);
+  } catch (err) {
+    console.error("get loyalty cards error:", err.message);
+    res.status(500).json({ error: "Could not load loyalty cards" });
+  }
+});
+
+// Admin: force sync / import all existing orders into loyalty cards
+app.post("/api/loyalty/sync-orders", requireLogin, withDB, async (req, res) => {
+  try {
+    const syncedOrdersCount = await db.syncAllOrdersToLoyalty();
+    const cards = await db.getLoyaltyCards();
+    res.json({ ok: true, syncedOrdersCount, totalCards: cards.length, cards });
+  } catch (err) {
+    console.error("sync orders to loyalty error:", err.message);
+    res.status(500).json({ error: "Could not sync orders to loyalty cards" });
+  }
+});
+
+// Admin: create a card or add purchase stamp manually
+app.post("/api/loyalty", requireLogin, withDB, async (req, res) => {
+  try {
+    const { customerName, phone, email, instagram, orderRef, rewardType, rewardChoice, note, stampsToAdd } = req.body || {};
+    if (!customerName || !String(customerName).trim()) {
+      return res.status(400).json({ error: "Customer name is required" });
+    }
+    if (!phone || String(phone).replace(/\D+/g, "").length < 8) {
+      return res.status(400).json({ error: "Valid phone number is required" });
+    }
+    const { card, isNew } = await db.submitLoyaltyPurchase({
+      customerName,
+      phone,
+      email,
+      instagram,
+      orderRef: orderRef || "Manual Admin Stamp",
+      rewardType,
+      rewardChoice,
+      note,
+      stampsToAdd: Number(stampsToAdd) || 1,
+      allowDuplicateOrderRef: true,
+      by: req.user?.username || "admin",
+    });
+    res.json({ ok: true, isNew, card });
+  } catch (err) {
+    console.error("admin add loyalty error:", err.message);
+    res.status(500).json({ error: err.message || "Could not save loyalty card" });
+  }
+});
+
+// Admin: edit loyalty card details
+app.put("/api/loyalty/:id", requireLogin, withDB, async (req, res) => {
+  try {
+    const updated = await db.updateLoyaltyCard(req.params.id, req.body || {});
+    if (!updated) return res.status(404).json({ error: "Loyalty card not found" });
+    res.json(updated);
+  } catch (err) {
+    console.error("update loyalty card error:", err.message);
+    res.status(500).json({ error: err.message || "Could not update loyalty card" });
+  }
+});
+
+// Admin: quick +1 / -1 stamp adjustment
+app.post("/api/loyalty/:id/stamp", requireLogin, withDB, async (req, res) => {
+  try {
+    const { delta = 1, orderRef = "", note = "" } = req.body || {};
+    const updated = await db.adjustLoyaltyStamps(req.params.id, {
+      delta: Number(delta) || 1,
+      orderRef,
+      note,
+      by: req.user?.username || "admin",
+    });
+    if (!updated) return res.status(404).json({ error: "Loyalty card not found" });
+    res.json(updated);
+  } catch (err) {
+    console.error("adjust loyalty stamp error:", err.message);
+    res.status(500).json({ error: "Could not adjust stamps" });
+  }
+});
+
+// Admin: redeem 1 Free Sticker Sheet (deducts 5 stamps & increments rewardsRedeemed)
+app.post("/api/loyalty/:id/redeem", requireLogin, withDB, async (req, res) => {
+  try {
+    const { rewardType, rewardChoice, stockId, deductStock, note } = req.body || {};
+    const updated = await db.redeemLoyaltyReward(req.params.id, {
+      rewardType,
+      rewardChoice,
+      stockId,
+      deductStock: Boolean(deductStock),
+      note,
+      by: req.user?.username || "admin",
+    });
+    if (!updated) return res.status(404).json({ error: "Loyalty card not found" });
+    res.json(updated);
+  } catch (err) {
+    console.error("redeem loyalty reward error:", err.message);
+    res.status(500).json({ error: "Could not redeem reward" });
+  }
+});
+
+// Admin: delete loyalty card
+app.delete("/api/loyalty/:id", requireLogin, withDB, async (req, res) => {
+  try {
+    await db.deleteLoyaltyCard(req.params.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("delete loyalty card error:", err.message);
+    res.status(500).json({ error: "Could not delete loyalty card" });
+  }
+});
+
 // ─── SPA FALLBACK ─────────────────────────────────────────────────────────────
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "..", "public", "index.html"));
