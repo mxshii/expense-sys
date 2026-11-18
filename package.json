@@ -5,8 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js",
-    "whatsapp": "node whatsapp-bot.js"
+    "dev": "node --watch server.js"
   },
   "keywords": [],
   "author": "",
@@ -19,10 +18,5 @@
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.13.3",
     "serverless-http": "^4.0.0"
-  },
-  "devDependencies": {
-    "@whiskeysockets/baileys": "^7.0.0-rc14",
-    "pino": "^10.4.0",
-    "qrcode-terminal": "^0.12.0"
   }
 }

@@ -1558,6 +1558,9 @@ function renderOrders() {
       </td>
       <td class="col-actions">
         <div class="order-actions-cell">
+          <button class="order-action-icon-btn whatsapp-order-btn" data-whatsapp-order="${o.id}" title="Send WhatsApp confirmation" style="color:#25D366;">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          </button>
           <button class="order-action-icon-btn receipt-btn" data-receipt-order="${o.id}" title="Print receipt">
             <svg class="lucide lucide-printer" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>
           </button>
@@ -1574,6 +1577,7 @@ function renderOrders() {
       if (
         evt.target.closest("select") ||
         evt.target.closest("[data-del-order]") ||
+        evt.target.closest(".whatsapp-order-btn") ||
         evt.target.closest(".receipt-btn") ||
         evt.target.closest(".edit-order-btn") ||
         evt.target.closest("a")
@@ -1639,6 +1643,9 @@ function renderOrders() {
             </select>
           </div>
           <div class="order-actions-cell">
+            <button class="order-action-icon-btn whatsapp-order-btn" data-whatsapp-order="${o.id}" title="Send WhatsApp confirmation" style="color:#25D366;">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+            </button>
             <button class="order-action-icon-btn receipt-btn" data-receipt-order="${o.id}" title="Print receipt">
               <svg class="lucide lucide-printer" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>
             </button>
@@ -1655,6 +1662,7 @@ function renderOrders() {
         if (
           evt.target.closest("select") ||
           evt.target.closest("[data-del-order]") ||
+          evt.target.closest(".whatsapp-order-btn") ||
           evt.target.closest(".receipt-btn") ||
           evt.target.closest(".edit-order-btn") ||
           evt.target.closest("a")
@@ -1728,6 +1736,14 @@ function attachOrdersInteractiveListeners(parent) {
     btn.onclick = (evt) => {
       evt.stopPropagation();
       printOrderReceipt(btn.dataset.receiptOrder);
+    };
+  });
+
+  parent.querySelectorAll(".whatsapp-order-btn").forEach((btn) => {
+    btn.onclick = (evt) => {
+      evt.stopPropagation();
+      const targetOrder = allOrders.find((x) => String(x.id) === String(btn.dataset.whatsappOrder));
+      if (targetOrder) openOrderWhatsApp(targetOrder);
     };
   });
 }
