@@ -4,11 +4,60 @@ const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const path = require("path");
 const db = require("../lib/db");
+const { createAuthoritativeStorefrontOrder } = require("../lib/storefront-orders");
 const { notifyNewOrder } = require("../lib/notifications");
 
+const crypto = require("crypto");
 const app = express();
-const JWT_SECRET = process.env.JWT_SECRET || "yeetSecretDoNotDeployToTheMoonWithThis";
-const CUSTOMER_JWT_SECRET = process.env.CUSTOMER_JWT_SECRET || (JWT_SECRET + "_customer");
+
+function isProdEnv() {
+  return process.env.NODE_ENV === "production" || process.env.VERCEL === "1";
+}
+function isPlaceholderVal(v) {
+  return /change_me|replace_|placeholder|yeetSecret/i.test(String(v || ""));
+}
+function getJwtSecret() {
+  const s = String(process.env.JWT_SECRET || "").trim();
+  if (s.length >= 32 && !(isProdEnv() && isPlaceholderVal(s))) return s;
+  if (isProdEnv()) {
+    const err = new Error("Server misconfigured: strong JWT_SECRET (32+ chars) is required in production.");
+    err.statusCode = 503;
+    throw err;
+  }
+  if (!global.__EXPENSE_DEV_JWT_SECRET) {
+    global.__EXPENSE_DEV_JWT_SECRET = crypto.randomBytes(32).toString("hex");
+  }
+  return global.__EXPENSE_DEV_JWT_SECRET;
+}
+function getCustomerJwtSecret() {
+  const s = String(process.env.CUSTOMER_JWT_SECRET || "").trim();
+  const staff = isProdEnv() ? getJwtSecret() : (process.env.JWT_SECRET || "");
+  if (s.length >= 32 && s !== staff && !(isProdEnv() && isPlaceholderVal(s))) return s;
+  if (isProdEnv()) {
+    const err = new Error("Server misconfigured: separate strong CUSTOMER_JWT_SECRET (32+ chars) is required in production.");
+    err.statusCode = 503;
+    throw err;
+  }
+  if (!global.__EXPENSE_DEV_CUSTOMER_JWT_SECRET) {
+    global.__EXPENSE_DEV_CUSTOMER_JWT_SECRET = crypto.randomBytes(32).toString("hex");
+  }
+  return global.__EXPENSE_DEV_CUSTOMER_JWT_SECRET;
+}
+
+const ALLOWED_CORS_ORIGINS = new Set([
+  "https://staticeg.vercel.app",
+  "https://website-static-ten.vercel.app",
+  "https://expense-sys-ten.vercel.app",
+  ...(process.env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean),
+]);
+
+function isTrustedOrigin(origin) {
+  if (!origin) return true;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
+  if (ALLOWED_CORS_ORIGINS.has(origin)) return true;
+  if (/^https:\/\/[a-z0-9-]+-mxshii\.vercel\.app$/i.test(origin)) return true;
+  return false;
+}
 
 // ─── VERCEL REWRITE URL NORMALIZER ───────────────────────────────────────────
 // When Vercel rewrites requests to /api/index.js via vercel.json, req.url is set
@@ -39,14 +88,25 @@ app.use((req, res, next) => {
   next();
 });
 
-// ─── CORS: allow all origins for public storefront & APIs ─────────────────────
+// ─── CORS: explicit trusted-origin allowlist with Idempotency-Key support ────
 app.use((req, res, next) => {
-  const origin = req.headers.origin || "*";
-  res.setHeader("Access-Control-Allow-Origin", origin);
+  const origin = req.headers.origin;
+  if (origin) {
+    if (!isTrustedOrigin(origin)) {
+      if (req.method === "OPTIONS") return res.sendStatus(403);
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        return res.status(403).json({ error: "Forbidden cross-origin request" });
+      }
+    } else {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Credentials", "true");
+      res.setHeader("Vary", "Origin");
+    }
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
-  res.setHeader("Access-Control-Allow-Credentials", "true");
-  res.setHeader("Vary", "Origin");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,Idempotency-Key,X-Idempotency-Key,X-Requested-With");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
 });
@@ -59,18 +119,23 @@ const CATEGORIES = ["Ads", "Printing", "Packaging", "Delivery", "Other"];
 const BRAND_EXPENSE_CATEGORIES = ["Ads", "Printing", "Packaging", "Delivery", "Operations", "Other"];
 const REVENUE_CATEGORIES = ["Stickers", "Posters", "Mail Subscription", "Other"];
 
-// ─── DB SEEDING ───────────────────────────────────────────────────────────────
+// ─── DB SEEDING (Explicit secure founder bootstrap only — NO hardcoded default password) ─
 let seeded = false;
 async function ensureFounderSeeded() {
   if (seeded) return;
   const count = await db.countUsers();
   if (count === 0) {
-    await db.insertUser({
-      id: "u_" + Date.now(),
-      username: "founder",
-      passwordHash: bcrypt.hashSync("changeme123", 10),
-      role: "founder",
-    });
+    const initPwd = String(process.env.FOUNDER_INITIAL_PASSWORD || "").trim();
+    if (initPwd.length >= 10) {
+      await db.insertUser({
+        id: "u_" + Date.now(),
+        username: String(process.env.FOUNDER_INITIAL_USERNAME || "founder").trim(),
+        passwordHash: bcrypt.hashSync(initPwd, 10),
+        role: "founder",
+      });
+    } else if (isProdEnv()) {
+      console.warn("[bootstrap] No staff users exist and FOUNDER_INITIAL_PASSWORD is not configured.");
+    }
   }
   seeded = true;
 }
@@ -94,27 +159,21 @@ function getAdminToken(req) {
   return null;
 }
 
-function requireLogin(req, res, next) {
+function getStaffSession(req) {
   const token = getAdminToken(req);
-  if (!token) return res.status(401).json({ error: "not logged in" });
+  if (!token) return null;
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
-    next();
-  } catch {
-    res.status(401).json({ error: "session expired, log in again" });
+    return jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] });
+  } catch (_) {
+    return null;
   }
-  return;
 }
 
-function _legacy_requireLogin(req, res, next) {
-  const token = typeof getAdminToken === "function" ? getAdminToken(req) : req.cookies.token;
-  if (!token) return res.status(401).json({ error: "not logged in" });
-  try {
-    req.user = jwt.verify(token, JWT_SECRET);
-    next();
-  } catch {
-    res.status(401).json({ error: "session expired, log in again" });
-  }
+function requireLogin(req, res, next) {
+  const session = getStaffSession(req);
+  if (!session) return res.status(401).json({ error: "session expired, log in again" });
+  req.user = session;
+  next();
 }
 
 function requireFounder(req, res, next) {
@@ -205,14 +264,14 @@ app.post("/api/customers/register", withDB, async (req, res) => {
       passwordHash: hash,
     });
     const token = jwt.sign(
-      { id: customer.id, email: customer.email, name: customer.name },
-      CUSTOMER_JWT_SECRET,
-      { expiresIn: "30d" }
+      { id: customer.id, email: customer.email, name: customer.name, scope: "customer" },
+      getCustomerJwtSecret(),
+      { algorithm: "HS256", expiresIn: "30d" }
     );
     res.json({ ok: true, customer, token });
   } catch (e) {
     console.error("register error:", e.message);
-    res.status(500).json({ error: "registration failed" });
+    res.status(e.statusCode || 500).json({ error: e.statusCode === 503 ? e.message : "registration failed" });
   }
 });
 
@@ -227,9 +286,9 @@ app.post("/api/customers/login", withDB, async (req, res) => {
       return res.status(401).json({ error: "wrong email or password" });
     }
     const token = jwt.sign(
-      { id: customer.id, email: customer.email, name: customer.name },
-      CUSTOMER_JWT_SECRET,
-      { expiresIn: "30d" }
+      { id: customer.id, email: customer.email, name: customer.name, scope: "customer" },
+      getCustomerJwtSecret(),
+      { algorithm: "HS256", expiresIn: "30d" }
     );
     res.json({
       ok: true,
@@ -239,24 +298,27 @@ app.post("/api/customers/login", withDB, async (req, res) => {
         email: customer.email,
         phone: customer.phone,
         address: customer.address,
+        phoneVerified: Boolean(customer.phoneVerified),
       },
       token,
     });
   } catch (e) {
     console.error("login error:", e.message);
-    res.status(500).json({ error: "login failed" });
+    res.status(e.statusCode || 500).json({ error: e.statusCode === 503 ? e.message : "login failed" });
   }
 });
 
 app.get("/api/customers/orders", withDB, async (req, res) => {
   const auth = req.headers.authorization || "";
-  const token = auth.replace("Bearer ", "").trim();
+  const token = auth.replace(/^Bearer\s+/i, "").trim();
   if (!token) return res.status(401).json({ error: "not logged in" });
   try {
-    const payload = jwt.verify(token, CUSTOMER_JWT_SECRET);
+    const payload = jwt.verify(token, getCustomerJwtSecret(), { algorithms: ["HS256"] });
+    const customer = await db.getCustomerById(payload.id);
+    if (!customer) return res.status(401).json({ error: "account not found" });
     const orders = await db.getOrders();
     const mine = orders.filter(
-      (o) => o.email && o.email.toLowerCase() === payload.email.toLowerCase()
+      (o) => o.email && o.email.toLowerCase() === customer.email.toLowerCase()
     );
     res.json(mine);
   } catch {
@@ -264,13 +326,41 @@ app.get("/api/customers/orders", withDB, async (req, res) => {
   }
 });
 
+// Customer profile lookup (authoritative identity verification endpoint for storefront & loyalty)
+app.get("/api/customers/me", withDB, async (req, res) => {
+  const auth = req.headers.authorization || "";
+  const token = auth.replace(/^Bearer\s+/i, "").trim();
+  if (!token) return res.status(401).json({ error: "not authenticated" });
+  try {
+    const payload = jwt.verify(token, getCustomerJwtSecret(), { algorithms: ["HS256"] });
+    const customer = await db.getCustomerById(payload.id);
+    if (!customer) return res.status(401).json({ error: "account not found" });
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({
+      ok: true,
+      customer: {
+        id: customer.id,
+        name: customer.name,
+        email: customer.email,
+        phone: customer.phone || "",
+        address: customer.address || "",
+        phoneVerified: Boolean(customer.phoneVerified),
+      },
+    });
+  } catch (e) {
+    return res.status(401).json({ error: "session expired" });
+  }
+});
+
 // Customer self-delete account
 app.delete("/api/customers/me", withDB, async (req, res) => {
   const auth = req.headers.authorization || "";
-  const token = auth.replace("Bearer ", "").trim();
+  const token = auth.replace(/^Bearer\s+/i, "").trim();
   if (!token) return res.status(401).json({ error: "not authenticated" });
   try {
-    const payload = jwt.verify(token, CUSTOMER_JWT_SECRET);
+    const payload = jwt.verify(token, getCustomerJwtSecret(), { algorithms: ["HS256"] });
+    const existing = await db.getCustomerById(payload.id);
+    if (!existing) return res.status(401).json({ error: "account not found" });
     await db.deleteCustomer(payload.id);
     res.json({ ok: true });
   } catch (e) {
@@ -279,6 +369,18 @@ app.delete("/api/customers/me", withDB, async (req, res) => {
     }
     console.error("self-delete error:", e.message);
     res.status(500).json({ error: "could not delete account" });
+  }
+});
+
+// Founder/Admin: explicitly verify a customer's phone ownership for loyalty access
+app.post("/api/customers/:id/verify-phone", requireLogin, requireFounder, withDB, async (req, res) => {
+  try {
+    const verified = req.body?.verified !== false;
+    const updated = await db.setCustomerPhoneVerified(req.params.id, verified);
+    if (!updated) return res.status(404).json({ error: "customer not found" });
+    res.json({ ok: true, customer: updated });
+  } catch (e) {
+    res.status(500).json({ error: "could not update verification status" });
   }
 });
 
@@ -308,7 +410,7 @@ app.get("/api/me", (req, res) => {
   const token = req.cookies.token;
   if (!token) return res.json({ user: null });
   try {
-    res.json({ user: jwt.verify(token, JWT_SECRET) });
+    res.json({ user: jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) });
   } catch {
     res.json({ user: null });
   }
@@ -326,7 +428,7 @@ app.post("/api/login", withDB, async (req, res) => {
     return res.status(401).json({ error: "wrong username or password" });
   }
   const payload = { id: user.id, username: user.username, role: user.role };
-  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "12h" });
+  const token = jwt.sign(payload, getJwtSecret(), { algorithm: "HS256", expiresIn: "12h" });
   res.cookie("token", token, cookieOptions());
   res.json({ user: payload, token });
 });
@@ -770,43 +872,73 @@ function broadcastNewOrder(order) {
   }
 }
 
-// PUBLIC: Storefront order submission (no login required)
+// PUBLIC: Authoritative, Atomic, Idempotent Storefront Order Submission
 app.post("/api/orders/storefront", withDB, async (req, res) => {
-  const { customerName, phone, email, items, address, shippingPrice, note, paymentMethod, discount, promoCode } = req.body;
-  if (!customerName || !address)
-    return res.status(400).json({ error: "name and address are required" });
-  if (!phone)
-    return res.status(400).json({ error: "phone number is required" });
-  if (!items || items.length === 0)
-    return res.status(400).json({ error: "at least one item is required" });
-
-  const orderId = await db.getNextOrderId();
-
-  const noteParts = [address];
-  if (paymentMethod) noteParts.push("[Payment: " + paymentMethod + "]");
-  if (promoCode) noteParts.push("[Promo: " + promoCode + "]");
-  if (discount && Number(discount) > 0) noteParts.push("[Discount: -" + Number(discount) + " EGP]");
-  if (note) noteParts.push("[Note: " + note + "]");
-
-  await db.deductStockForOrder(items);
-
-  const order = await db.insertOrder({
-    id: orderId,
-    customerName: customerName.trim(),
-    phone: phone.trim(),
-    email: email ? email.trim() : null,
-    items,
-    address: noteParts.join(" — "),
-    shippingPrice: Number(shippingPrice) || 0,
-    discount: Math.max(0, Number(discount) || 0),
-    paymentStatus: "unpaid",
-    deliveryStatus: "processing",
-    createdBy: "storefront",
-  });
-  broadcastNewOrder(order);
-  await notifyNewOrder(order).catch((e) => console.error("[storefront] ntfy err:", e.message));
-  res.json({ ok: true, id: order.id });
+  try {
+    const idemKey =
+      (req.headers && (req.headers["idempotency-key"] || req.headers["x-idempotency-key"])) ||
+      (req.body && req.body.idempotencyKey) ||
+      "";
+    const result = await createAuthoritativeStorefrontOrder(db.pool, req.body || {}, idemKey);
+    if (result.order && !result.replayed) {
+      // Preserve financial & loyalty side effects (recoverable, never duplicated on replay)
+      try { await db.syncOrderRevenue(result.order); } catch (e) { console.warn("[storefront] syncOrderRevenue:", e.message); }
+      try { await db.syncOrderToLoyalty(result.order); } catch (e) { console.warn("[storefront] syncOrderToLoyalty:", e.message); }
+      broadcastNewOrder(result.order);
+      await notifyNewOrder(result.order).catch((e) => console.error("[storefront] ntfy err:", e.message));
+    }
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(result.status).json(result.body);
+  } catch (err) {
+    console.error("[storefront] order creation error:", err.message);
+    return res.status(500).json({
+      ok: false,
+      orderCreated: false,
+      code: "INTERNAL_ERROR",
+      error: "Order could not be processed. Please check order status before retrying.",
+    });
+  }
 });
+
+// PUBLIC: Safe order-status reconciliation by Idempotency-Key (header preferred over URL)
+async function handleStorefrontOrderStatus(req, res) {
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    const rawKey = String(
+      req.headers["idempotency-key"] ||
+      req.headers["x-idempotency-key"] ||
+      (req.body && req.body.idempotencyKey) ||
+      req.query.idempotencyKey ||
+      ""
+    ).trim();
+    const cleanKey = rawKey.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 96);
+    if (!cleanKey || cleanKey.length < 8) {
+      return res.status(400).json({ ok: false, error: "Valid Idempotency-Key is required." });
+    }
+    const { rows } = await db.pool.query(
+      `SELECT order_id, response_json FROM order_idempotency WHERE idempotency_key = $1 LIMIT 1`,
+      [cleanKey]
+    );
+    if (!rows[0] || rows[0].order_id === "__PENDING__") {
+      return res.json({ ok: true, found: false, orderCreated: false });
+    }
+    const resp = rows[0].response_json || {};
+    return res.json({
+      ok: true,
+      found: true,
+      orderCreated: true,
+      id: rows[0].order_id,
+      orderId: rows[0].order_id,
+      orderState: resp.orderState || "created",
+      paymentStatus: resp.paymentStatus || "unpaid",
+    });
+  } catch (err) {
+    console.error("[storefront] status reconciliation error:", err.message);
+    return res.status(500).json({ ok: false, error: "Could not verify order status." });
+  }
+}
+app.post("/api/orders/storefront/status", withDB, handleStorefrontOrderStatus);
+app.get("/api/orders/storefront/status", withDB, handleStorefrontOrderStatus);
 
 app.get("/api/orders/stream", requireLogin, (req, res) => {
   res.writeHead(200, {
@@ -849,43 +981,34 @@ app.post("/api/orders", requireLogin, withDB, async (req, res) => {
     return res.status(400).json({ error: "name and address are required" });
   if (!phone)
     return res.status(400).json({ error: "phone number is required" });
-  if (!items || items.length === 0)
+  if (!items || !Array.isArray(items) || items.length === 0)
     return res.status(400).json({ error: "pick at least one item from stock" });
 
-  let orderId = id ? String(id).trim() : "";
-  if (orderId) {
-    const existing = await db.getOrderById(orderId);
-    if (existing) {
-      return res.status(400).json({ error: `Order ID "${orderId}" already exists. Pick another ID.` });
-    }
-  } else {
-    orderId = await db.getNextOrderId();
+  try {
+    const order = await db.createManualOrderTransactional({
+      id: id ? String(id).trim() : "",
+      customerName: customerName.trim(),
+      phone: phone.trim(),
+      email: email ? email.trim() : null,
+      items,
+      address: address.trim(),
+      shippingPrice: Number(shippingPrice) || 0,
+      discount: Math.max(0, Number(discount) || 0),
+      paymentStatus: paymentStatus || "unpaid",
+      deliveryStatus: deliveryStatus || "processing",
+      createdBy: req.user.username,
+    });
+    broadcastNewOrder(order);
+    await notifyNewOrder(order).catch((e) => console.error("[orders] ntfy err:", e.message));
+    res.json(order);
+  } catch (err) {
+    const status = err.statusCode || (err.code === "23505" ? 409 : 500);
+    res.status(status).json({ error: err.message || "could not create order" });
   }
-
-  await db.deductStockForOrder(items);
-
-  const order = await db.insertOrder({
-    id: orderId,
-    customerName,
-    phone,
-    email: email || null,
-    items,
-    address,
-    shippingPrice: Number(shippingPrice) || 0,
-    discount: Math.max(0, Number(discount) || 0),
-    paymentStatus: paymentStatus || "unpaid",
-    deliveryStatus: deliveryStatus || "processing",
-    createdBy: req.user.username,
-  });
-  broadcastNewOrder(order);
-  await notifyNewOrder(order).catch((e) => console.error("[orders] ntfy err:", e.message));
-  res.json(order);
 });
 
 app.put("/api/orders/:id", requireLogin, withDB, async (req, res) => {
   const { customerName, phone, email, items, address, shippingPrice, paymentStatus, deliveryStatus, discount } = req.body;
-  const existing = await db.getOrderById(req.params.id);
-  if (!existing) return res.status(404).json({ error: "order not found" });
 
   if (customerName !== undefined && !customerName.trim()) {
     return res.status(400).json({ error: "customer name cannot be empty" });
@@ -896,14 +1019,8 @@ app.put("/api/orders/:id", requireLogin, withDB, async (req, res) => {
   if (address !== undefined && !address.trim()) {
     return res.status(400).json({ error: "address cannot be empty" });
   }
-  if (items !== undefined) {
-    if (!Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ error: "order must contain at least one item" });
-    }
-    const oldItems = Array.isArray(existing.items)
-      ? existing.items
-      : (typeof existing.items === "string" ? JSON.parse(existing.items || "[]") : []);
-    await db.reconcileStockForOrder(oldItems, items);
+  if (items !== undefined && (!Array.isArray(items) || items.length === 0)) {
+    return res.status(400).json({ error: "order must contain at least one item" });
   }
 
   const updates = {};
@@ -917,8 +1034,12 @@ app.put("/api/orders/:id", requireLogin, withDB, async (req, res) => {
   if (paymentStatus !== undefined) updates.paymentStatus = paymentStatus;
   if (deliveryStatus !== undefined) updates.deliveryStatus = deliveryStatus;
 
-  const order = await db.updateOrder(req.params.id, updates);
-  res.json(order);
+  try {
+    const order = await db.updateOrderTransactional(req.params.id, updates);
+    res.json(order);
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message || "could not update order" });
+  }
 });
 
 app.delete("/api/orders/:id", requireLogin, requireFounder, withDB, async (req, res) => {
@@ -928,21 +1049,81 @@ app.delete("/api/orders/:id", requireLogin, requireFounder, withDB, async (req, 
 
 // ─── LOYALTY CARDS (5 Purchases = 1 Free Sticker Sheet) ──────────────────────
 
-// Public lookup by phone or reward code (for hidden QR page)
+// Helper: verify authenticated staff session OR verified customer JWT for loyalty routes
+async function getLoyaltyCaller(req) {
+  const staff = getStaffSession(req);
+  if (staff) return { isAdmin: true, customer: null };
+  const auth = req.headers.authorization || "";
+  const token = auth.replace(/^Bearer\s+/i, "").trim();
+  if (!token) return null;
+  try {
+    const payload = jwt.verify(token, getCustomerJwtSecret(), { algorithms: ["HS256"] });
+    const customer = await db.getCustomerById(payload.id);
+    if (!customer) return null;
+    return { isAdmin: false, customer };
+  } catch (_) {
+    return null;
+  }
+}
+
+function customerOwnsLoyaltyCard(customer, targetPhone, card = null) {
+  if (!customer || !customer.phoneVerified) return false;
+  const custPhone = db.normalizeLoyaltyPhone(customer.phone || "");
+  const cleanTarget = db.normalizeLoyaltyPhone(targetPhone || "");
+  if (custPhone && cleanTarget && custPhone === cleanTarget) return true;
+  if (card && custPhone && db.normalizeLoyaltyPhone(card.phone || "") === custPhone) return true;
+  return false;
+}
+
+function formatCustomerSafeLoyaltyCard(card) {
+  if (!card) return null;
+  return {
+    customerName: card.customerName || "",
+    phone: card.phone,
+    instagram: card.instagram || "",
+    stamps: card.stamps,
+    totalPurchases: card.totalPurchases,
+    rewardsRedeemed: card.rewardsRedeemed,
+    rewardType: card.rewardType,
+    rewardChoice: card.rewardChoice,
+    rewardCode: card.rewardCode,
+    history: (Array.isArray(card.history) ? card.history : []).slice(0, 15).map((h) => ({
+      date: h.date,
+      type: h.type,
+      orderId: h.orderId || null,
+      orderRef: h.orderRef || "Order Stamp",
+      rewardType: h.rewardType || null,
+      rewardChoice: h.rewardChoice || "",
+      stampsAfter: h.stampsAfter,
+    })),
+  };
+}
+
+// Authenticated customer lookup by phone or reward code (NO unauthenticated PII disclosure)
 app.get("/api/loyalty/public", withDB, async (req, res) => {
   try {
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-    try { await db.syncAllOrdersToLoyalty(); } catch (_) {}
+    const caller = await getLoyaltyCaller(req);
+    if (!caller) {
+      return res.status(401).json({
+        error: "Please sign in to your STATIC account to view your loyalty card.",
+        requiresAuth: true,
+      });
+    }
+
     const { phone, code } = req.query;
     if (phone) {
       const cleanPhone = db.normalizeLoyaltyPhone(phone);
+      if (!caller.isAdmin && !customerOwnsLoyaltyCard(caller.customer, cleanPhone)) {
+        return res.status(403).json({ error: "Access denied. You can only view your own loyalty card." });
+      }
       const card = await db.getLoyaltyCardByPhone(cleanPhone);
       if (!card) {
         return res.json({
           ok: true,
           isEmpty: true,
           card: {
-            customerName: "",
+            customerName: caller.customer ? caller.customer.name : "",
             phone: cleanPhone,
             stamps: 0,
             totalPurchases: 0,
@@ -954,12 +1135,15 @@ app.get("/api/loyalty/public", withDB, async (req, res) => {
           },
         });
       }
-      return res.json({ ok: true, card });
+      return res.json({ ok: true, card: caller.isAdmin ? card : formatCustomerSafeLoyaltyCard(card) });
     }
     if (code) {
       const card = await db.getLoyaltyCardByCode(code);
       if (!card) return res.status(404).json({ error: "No loyalty card found with this reward code." });
-      return res.json({ ok: true, card });
+      if (!caller.isAdmin && !customerOwnsLoyaltyCard(caller.customer, card.phone, card)) {
+        return res.status(403).json({ error: "Access denied. This reward code belongs to another account." });
+      }
+      return res.json({ ok: true, card: caller.isAdmin ? card : formatCustomerSafeLoyaltyCard(card) });
     }
     res.status(400).json({ error: "Phone number or reward code is required" });
   } catch (err) {
@@ -968,13 +1152,25 @@ app.get("/api/loyalty/public", withDB, async (req, res) => {
   }
 });
 
-// Public QR form submission (customer claims their 3/3 Free Sticker Sheet choice)
+// Authenticated customer reward claim (3/3 Free Sticker Sheet choice)
 app.post("/api/loyalty/public", withDB, async (req, res) => {
   try {
-    try { await db.syncAllOrdersToLoyalty(); } catch (_) {}
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    const caller = await getLoyaltyCaller(req);
+    if (!caller) {
+      return res.status(401).json({
+        error: "Please sign in to your STATIC account to claim or update your reward.",
+        requiresAuth: true,
+      });
+    }
+
     const body = req.body || {};
     if (body.action === "claim_reward" || body.action === "update_preference") {
-      const existing = await db.getLoyaltyCardByPhone(body.phone);
+      const targetPhone = db.normalizeLoyaltyPhone(body.phone || (caller.customer && caller.customer.phone) || "");
+      if (!caller.isAdmin && !customerOwnsLoyaltyCard(caller.customer, targetPhone)) {
+        return res.status(403).json({ error: "Access denied. You cannot modify another customer's loyalty reward." });
+      }
+      const existing = await db.getLoyaltyCardByPhone(targetPhone);
       if (!existing) return res.status(404).json({ error: "No orders found for this phone number yet." });
       if (existing.stamps < 3) {
         return res.status(400).json({ error: `You currently have ${existing.stamps}/3 purchases. Reach 3 purchases to choose your Free Sticker Sheet!` });
@@ -982,12 +1178,21 @@ app.post("/api/loyalty/public", withDB, async (req, res) => {
       const updated = await db.updateLoyaltyCard(existing.id, {
         customerName: body.customerName || existing.customerName,
         instagram: body.instagram !== undefined ? body.instagram : existing.instagram,
-        email: body.email !== undefined ? body.email : existing.email,
+        email: caller.isAdmin && body.email !== undefined ? body.email : existing.email,
         rewardType: body.rewardType,
         rewardChoice: body.rewardChoice,
         notes: body.note !== undefined ? body.note : existing.notes,
       });
-      return res.json({ ok: true, card: updated, rewardUnlocked: updated.stamps >= 3 });
+      return res.json({
+        ok: true,
+        card: caller.isAdmin ? updated : formatCustomerSafeLoyaltyCard(updated),
+        rewardUnlocked: updated.stamps >= 3,
+      });
+    }
+
+    // Manual stamp submission requires authenticated staff/admin session
+    if (!caller.isAdmin) {
+      return res.status(403).json({ error: "Only administrators can manually submit loyalty stamps." });
     }
 
     const customerName = String(body.customerName || body.name || "").trim();
@@ -1010,7 +1215,7 @@ app.post("/api/loyalty/public", withDB, async (req, res) => {
       rewardType: body.rewardType,
       rewardChoice: body.rewardChoice,
       note: body.note || body.notes,
-      by: "customer_qr",
+      by: "admin",
     });
 
     res.json({
